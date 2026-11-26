@@ -1578,9 +1578,12 @@ fn set_theme_op(root: &mut Value, args: &Value) -> Result<(), EditError> {
         path: "settings".into(),
         message: "missing".into(),
     })?;
-    crate::theme::apply(settings, args).map_err(|e| EditError::Validation {
-        path: "preset".into(),
-        message: e,
+    crate::theme::apply(settings, args).map_err(|e| match e.split_once(": ") {
+        // a look error names its own key: "look.grain.amount: must be 0…0.3"
+        Some((path, message)) if path.starts_with("look") => {
+            EditError::Validation { path: path.into(), message: message.into() }
+        }
+        _ => EditError::Validation { path: "preset".into(), message: e },
     })?;
     Ok(())
 }

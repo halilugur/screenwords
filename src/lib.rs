@@ -26,6 +26,7 @@ pub mod http;
 pub mod httpd;
 pub mod inflate;
 pub mod json;
+pub mod look;
 pub mod mcp;
 pub mod mcp_proxy;
 pub mod preview;

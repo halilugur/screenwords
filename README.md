@@ -50,6 +50,12 @@ What you get from one `cargo build`:
 - **602 built-in components** — titles, captions, shapes, charts, backgrounds,
   transitions ([full catalog](COMPONENTS.md)), all drawn by one shared library
   injected into both the editor and the player.
+- **A film look** — `set_theme {look}` lays a finishing pass over every
+  frame on the GPU: print tone, grade, bloom and halation, lens, grain, gate
+  weave, texture, drawings per second, a 180° shutter and a matte, from ten
+  presets (`film`, `golden`, `monochrome`, `silent`, `storybook`, `paper`,
+  `ink`, `vhs`, `glossy`, `scope`) or key by key
+  ([details](COMPONENTS.md#film-look)). Type stays exact on top.
 - **A web editor** (`screenwords app`) — a story is written here: the
   **Cast** (characters, drawn live as the scenes will draw them), the
   **Script** (every line with who says it, each speaker's voice, one button to
@@ -175,6 +181,7 @@ screenshots above.
 | `reads` | Transcript views & search, chapters, notes, SRT/WebVTT export |
 | `mcp` / `mcp_proxy` | Streamable-HTTP MCP client and the stdio bridge |
 | `server` / `ui` / `render` | MCP server, web editor, shared animated renderer |
+| `theme` / `look` | The palette and the film look: document data the renderer finishes every frame with |
 | `tts` | On-device ONNX voices (English Phonon, Turkish Ahenk Cep and Antalia-2 Mini) + alignment |
 | `json`, `regex`, `http(d)`, `inflate`, `zip` | The std-only foundations |
 

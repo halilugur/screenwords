@@ -752,6 +752,60 @@ small and music is always as long as the film. `start` may be a word
 under speech) and the effects are mixed into one track by `src/audio.rs`,
 which the editor and every export share.
 
+## Film look
+
+`set_theme {look}` lays one finish over every frame of the picture, so the
+film reads as photographed instead of rendered. It is document data
+(`settings.theme.look`), set from a preset and tuned key by key; a palette
+preset keeps it. `src/assets/components/21-look.js` runs it on the GPU
+(WebGL2) in the editor, the player and the MP4 alike. Captions, titles and
+HTML scenes sit over the finished picture and stay exact.
+
+| Preset | What it is |
+| --- | --- |
+| `film` | print tone, soft halation, a little lens, fine grain |
+| `golden` | warm highlights, cool shadows, a stronger glow around the light |
+| `monochrome` | black and white, deep contrast, heavier grain |
+| `silent` | sepia, 16 drawings a second, gate weave, coarse grain |
+| `storybook` | soft contrast, paper fibre, light grain |
+| `paper` | cut paper and stop motion: 12 drawings a second, static fibre |
+| `ink` | near monochrome, halftone dots, 12 drawings a second |
+| `vhs` | hot glow, wide colour fringe, scanlines, tape wobble |
+| `glossy` | studio commercial: clean, a gentle shoulder |
+| `scope` | the film look inside 2.39:1 bars (for 16:9 films) |
+
+`none` removes the look. An object overrides keys on the current look, or on
+its `preset`; `null` removes a key:
+
+```json
+{"look": {"preset": "film", "grain": {"amount": 0.06}, "shutter": {"angle": 180, "samples": 8}}}
+```
+
+| Key | Fields | Does |
+| --- | --- | --- |
+| `tone` | `lift` 0-0.15, `knee` 0.5-1, `contrast` 0-0.5, `split` -0.1-0.1 | the print curve: lifted blacks, a soft highlight shoulder, S-contrast, warm highlights over cool shadows |
+| `grade` | `exposure` -1-1 (stops), `contrast` -0.5-0.5, `saturation` -1-1, `warmth` -1-1 | the grade; warmth comes after saturation, so a desaturated film can be sepia |
+| `bloom` | `threshold` 0-1, `intensity` 0-2, `radius` 0-1, `halation` 0-1 | glow from what is brighter than the threshold; halation tints it red-orange |
+| `lens` | `chromatic` 0-4 px, `distortion` 0-0.05, `vignette` 0-1 | colour fringe toward the corners, barrel bow, darker corners |
+| `grain` | `amount` 0-0.3, `size` 0.5-4 px, `hold` 1-1000 frames, `chroma` 0-1 | grain strongest in the midtones; `hold: 1000` is a static paper fibre |
+| `texture` | `kind` paper / scanlines / halftone, `amount` 0-1 | a surface laid on the print |
+| `shutter` | `angle` 1-360, `samples` 2-16 | motion blur: each frame is the average of `samples` draws while the shutter is open, kept inside its scene; where nothing moves one sharp draw is kept |
+| `weave` | 0-3 px | gate weave: the frame drifts by a seeded fraction of a pixel |
+| `hold` | 0-30 | drawings per second (12 = on twos); captions and sound keep the film's rate |
+| `matte` | 0-3 | black bars to this aspect ratio (2.39 = scope) |
+
+Sizes in px are at 1080, so the look is the same at any stage size. Grain
+and weave change once a frame and depend on the frame alone, so every render
+of a frame is the same picture. The shutter's extra draws happen in renders
+and paused frames; playback skips them.
+
+Keep each device subtle: none should be noticed on its own, and the subject
+stays readable through all of them. Glow belongs to real light sources, so
+raise `bloom.threshold` before glowing everything. Motion blur and gate weave
+are off in every preset that is not made of them: turn them on for a film
+with fast moves, knowing the shutter multiplies render time where something
+moves.
+
 ## Verifying the catalog
 
 ```sh

@@ -354,10 +354,9 @@ function pointOf(value, fallbackX, fallbackY) {
 
 
 
-/* 4. Unified Scene Renderer */
-function renderScene(time) {
+/* 4. Unified Scene Renderer: the canvas picture at one film time. */
+function drawPicture(time, comps) {
   const w = canvas.width, h = canvas.height;
-  if (!w || !h) return;
   /* Start every frame from a clean state stack: a component that throws can
      never carry a bad transform into the next frame. */
   if (typeof ctx.reset === 'function') ctx.reset();
@@ -370,24 +369,33 @@ function renderScene(time) {
   ctx.save();
   ctx.scale(w / W, h / H);
 
-  sharedSceneTransforms(ctx, D.components || [], W, H, time);
+  sharedSceneTransforms(ctx, comps, W, H, time);
 
   // 1. Procedural Scene Background — background components override scene style
-  const scene = sharedSceneOverride(D.components || [], time) || getActiveScene(time);
+  const scene = sharedSceneOverride(comps, time) || getActiveScene(time);
   sharedBackground(ctx, W, H, time, scene, particles);
 
   // 2. Parametric Graphic Overlays + Custom Code Overlays (sorted by zIndex)
-  drawSharedComponents(ctx, W, H, time, D.components || [], {
+  drawSharedComponents(ctx, W, H, time, comps, {
     skip: DRAW_FALLBACK_IDS, canvas: canvas, docName: D.name, words: D.words || [], cast: D.cast || {}
   });
 
   // 3. Effects and overlay transitions
-  sharedPostFX(ctx, W, H, time, D.components || [], canvas);
-
-  // 4. HTML scenes, laid over the canvas and set to this moment
-  swHtmlOverlays(canvas, D.components || [], time, { words: D.words || [], theme: T });
+  sharedPostFX(ctx, W, H, time, comps, canvas);
 
   ctx.restore();
+}
+
+function renderScene(time) {
+  if (!canvas.width || !canvas.height) return;
+  const comps = D.components || [];
+  // The picture through the film's look (playback skips only the shutter)
+  const shot = getActiveScene(time);
+  swFilm(canvas, ctx, T.look, time, at => drawPicture(at, comps), {
+    fps: D.fps, still: !playing, span: shot && [shot.start, shot.end]
+  });
+  // HTML scenes, laid over the finished picture and set to this moment
+  swHtmlOverlays(canvas, comps, time, { words: D.words || [], theme: T });
 }
 
 /* Kinetic words with phrase segmentation */

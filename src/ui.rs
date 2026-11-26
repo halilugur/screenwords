@@ -646,8 +646,18 @@ fn route(ui: &Ui, request: &Request) -> Response {
                     .or_else(|| Value::parse(crate::theme::DEFAULT).ok())
                     .unwrap_or_else(Value::obj)
             };
+            let looks = crate::look::PRESETS
+                .iter()
+                .map(|p| {
+                    let mut o = Value::obj();
+                    o.set("name", Value::str(p.name));
+                    o.set("description", Value::str(p.description));
+                    o
+                })
+                .collect();
             let mut r = Value::obj();
             r.set("presets", Value::Array(presets));
+            r.set("looks", Value::Array(looks));
             r.set("current", current);
             Response::json(200, r.to_string_pretty(false))
         }
@@ -1612,6 +1622,12 @@ mod tests {
         assert_eq!(res.status, 200);
         let list = Value::parse(&String::from_utf8_lossy(&res.body)).unwrap();
         assert_eq!(list.get("presets").and_then(Value::as_array).map(<[Value]>::len), Some(8));
+        assert_eq!(list.get("looks").and_then(Value::as_array).map(<[Value]>::len), Some(crate::look::PRESETS.len()));
+
+        // the film look is set the same way, and a palette preset keeps it
+        let res = handle(&ui, &request("POST", "/api/theme", r#"{"look":"film"}"#));
+        assert_eq!(res.status, 200, "{}", String::from_utf8_lossy(&res.body));
+        handle(&ui, &request("POST", "/api/undo", "{}"));
 
         let res = handle(&ui, &request("POST", "/api/theme", r##"{"preset":"editorial","accent":"#FF3366"}"##));
         let body = String::from_utf8_lossy(&res.body).to_string();

@@ -371,6 +371,7 @@ pub const COMPONENTS: &str = concat!(
     include_str!("assets/components/18-dispatch.js"),
     include_str!("assets/components/19-base.js"),
     include_str!("assets/components/20-html.js"),
+    include_str!("assets/components/21-look.js"),
 );
 
 /// Where the library goes in a page asset.

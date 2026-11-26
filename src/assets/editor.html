@@ -517,6 +517,9 @@ pre { margin: 0; padding: var(--space-xs); background: var(--paper-2); color: va
           <button class="btn primary" type="button" id="theme-apply">Apply Theme Colors</button>
         </div>
         <p class="hint" id="theme-out" role="status"></p>
+        <h3 class="panel-title" style="margin-top:var(--space-md)">Film Look</h3>
+        <div class="theme-grid" id="look-presets" aria-label="Film look presets"></div>
+        <p class="hint" id="look-out" role="status"></p>
 
         <h3 class="panel-title" style="margin-top:var(--space-md)">Active at Playhead</h3>
         <div class="playhead-card">
@@ -842,6 +845,8 @@ let netOk = true;
 let totalDuration = 10.0;
 let playheadT = 0;
 let isPlaying = false;
+/* The project's frame rate: the look's grain and weave change once a frame. */
+let stageFps = 30;
 let isMuted = false;
 let rafId = null;
 let lastFrameTime = performance.now();
@@ -1296,9 +1301,20 @@ function getImage(src) { return getEditorImage(src); }
 
 /* @@COMPONENTS@@ */
 
-function renderStageScene(time) {
+/* The scene (shot) holding a film time: background style and shutter span. */
+function stageSceneAt(time) {
+  const scenesTrack = (doc.tracks || []).find(t => !t.isHidden && (t.role === 'scenes' || t.kind === 'scenes'));
+  const trackScenes = scenesTrack
+    ? (scenesTrack.items || []).filter(i => i.kind === 'clip' || /background/i.test(i.componentId || ''))
+    : [];
+  const analysisScenes = (doc.analysis && doc.analysis.scenes) || [];
+  const allScenes = trackScenes.length ? trackScenes : analysisScenes;
+  return allScenes.find(s => time >= s.start && time < s.end) || null;
+}
+
+/* The canvas picture at one film time. */
+function drawStagePicture(time, comps) {
   const w = stageCanvas.width, h = stageCanvas.height;
-  if (!w || !h) return;
   if (typeof stageCtx.reset === 'function') stageCtx.reset();
   else stageCtx.setTransform(1, 0, 0, 1, 0, 0);
   stageCtx.clearRect(0, 0, w, h);
@@ -1308,17 +1324,8 @@ function renderStageScene(time) {
   stageCtx.save();
   stageCtx.scale(w / W, h / H);
 
-  const comps = flatComponents;
-
   /* Background: a background component overrides the procedural scene style. */
-  const scenesTrack = (doc.tracks || []).find(t => !t.isHidden && (t.role === 'scenes' || t.kind === 'scenes'));
-  const trackScenes = scenesTrack
-    ? (scenesTrack.items || []).filter(i => i.kind === 'clip' || /background/i.test(i.componentId || ''))
-    : [];
-  const analysisScenes = (doc.analysis && doc.analysis.scenes) || [];
-  const allScenes = trackScenes.length ? trackScenes : analysisScenes;
-  const currentScene = allScenes.find(s => time >= s.start && time < s.end) || null;
-  const scene = sharedSceneOverride(comps, time) || currentScene;
+  const scene = sharedSceneOverride(comps, time) || stageSceneAt(time);
 
   sharedSceneTransforms(stageCtx, comps, W, H, time);
   sharedBackground(stageCtx, W, H, time, scene, editorParticles);
@@ -1333,8 +1340,17 @@ function renderStageScene(time) {
   sharedPostFX(stageCtx, W, H, time, comps, stageCanvas);
 
   stageCtx.restore();
+}
 
-  /* HTML scenes, laid over the canvas and set to this moment. */
+function renderStageScene(time) {
+  if (!stageCanvas.width || !stageCanvas.height) return;
+  const comps = flatComponents;
+  /* The picture through the film's look (playback skips only the shutter). */
+  const shot = stageSceneAt(time);
+  swFilm(stageCanvas, stageCtx, T.look, time, at => drawStagePicture(at, comps), {
+    fps: stageFps, still: !isPlaying, span: shot && [shot.start, shot.end]
+  });
+  /* HTML scenes, laid over the finished picture and set to this moment. */
   swHtmlOverlays(stageCanvas, comps, time, { words: doc.words || [], theme: T });
 }
 
@@ -1370,6 +1386,7 @@ async function loadSummary() {
   stageAspect = w / h;
   fitStage();
   frameShow(w, h, s.fps);
+  stageFps = s.fps || stageFps;
 
   /* The last exported video, downloadable if one exists */
   const dl = $('#dlbtn');
@@ -1394,7 +1411,8 @@ async function loadSummary() {
 /* The stage look follows the project's theme (document data set via MCP). */
 let T = { paper: '#04070F', ink: '#F4F8FF', accent: '#38BDF8', accent2: '#FFD54A', accentInk: '#04101E', bg: {} };
 function applyVideoTheme(theme) {
-  T = Object.assign({}, T, theme || {});
+  /* the look is replaced, never merged: a removed look must leave the stage */
+  T = Object.assign({}, T, theme || {}, { look: theme && theme.look });
   const rs = document.documentElement.style;
   rs.setProperty('--stage-void', T.paper);
   rs.setProperty('--vid-white', T.ink);
@@ -1404,6 +1422,7 @@ function applyVideoTheme(theme) {
   rs.setProperty('--vid-gold', T.accent2);
   rs.setProperty('--vid-accent-ink', T.accentInk);
   syncThemeInputs(T);
+  syncLookPills(T.look);
 }
 
 /* Load Timeline */
@@ -1837,6 +1856,13 @@ function syncThemeInputs(theme) {
     btn.classList.toggle('active', !!match);
   });
 }
+/* The film look's pills: none and every preset; the current one is pressed. */
+function syncLookPills(look) {
+  const name = look ? look.preset || 'custom' : 'none';
+  document.querySelectorAll('#look-presets .theme-pill').forEach(btn => {
+    btn.setAttribute('aria-pressed', String(btn.dataset.look === name));
+  });
+}
 async function loadThemes() {
   try {
     const d = await getJSON('/api/themes');
@@ -1859,7 +1885,23 @@ async function loadThemes() {
         }
       });
     });
+    $('#look-presets').innerHTML = [{ name: 'none', description: 'the picture as drawn' }].concat(d.looks || []).map(l =>
+      '<button type="button" class="theme-pill" data-look="' + esc(l.name) + '" title="' + esc(l.description) + '">' + esc(l.name) + '</button>'
+    ).join('');
+    document.querySelectorAll('#look-presets .theme-pill').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        try {
+          const res = await postJSON('/api/theme', { look: btn.dataset.look });
+          if (res.theme) applyVideoTheme(res.theme);
+          $('#look-out').textContent = 'Look "' + btn.dataset.look + '" (rev ' + res.revision + ')';
+          await refresh(true);
+        } catch (err) {
+          $('#look-out').textContent = 'Failed: ' + err.message;
+        }
+      });
+    });
     syncThemeInputs(T);
+    syncLookPills(T.look);
   } catch (e) {}
 }
 $('#theme-apply').addEventListener('click', async () => {

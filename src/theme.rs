@@ -168,7 +168,15 @@ pub fn apply(settings: &mut Value, args: &Value) -> Result<Value, String> {
                     PRESETS.iter().map(|p| p.name).collect::<Vec<_>>().join(", ")
                 )
             })?;
+        let look = theme.get("look").cloned();
         theme = Value::parse(preset.json).map_err(|e| e.to_string())?;
+        // a palette preset changes the colours, never the film's look
+        if let Some(look) = look {
+            theme.set("look", look);
+        }
+    }
+    if let Some(look) = args.get("look") {
+        crate::look::apply(&mut theme, look)?;
     }
     for key in ["paper", "ink", "accent", "accent2", "accentInk"] {
         if let Some(v) = args.get(key) {
@@ -221,6 +229,17 @@ mod tests {
         assert_eq!(out.get("accent").and_then(Value::as_str), Some("#123456"));
         assert_eq!(out.get("paper").and_then(Value::as_str), Some("#F6F1E7"));
         assert!(settings.get("theme").is_some());
+    }
+
+    #[test]
+    fn a_palette_preset_keeps_the_look() {
+        let mut settings = Value::obj();
+        apply(&mut settings, &Value::parse(r#"{"look": "film"}"#).unwrap()).unwrap();
+        let out = apply(&mut settings, &Value::parse(r#"{"preset": "editorial"}"#).unwrap()).unwrap();
+        assert_eq!(out.get("look").and_then(|l| l.get("preset")).and_then(Value::as_str), Some("film"));
+        let out = apply(&mut settings, &Value::parse(r#"{"look": "none"}"#).unwrap()).unwrap();
+        assert!(out.get("look").is_none());
+        assert!(apply(&mut settings, &Value::parse(r#"{"look": {"grain": {"amount": 9}}}"#).unwrap()).is_err());
     }
 
     #[test]
