@@ -647,6 +647,27 @@ mod tests {
     }
 
     #[test]
+    fn caption_params_mean_the_same_in_the_player_and_the_editor() {
+        // size is pixels in the 1080-wide drawing space like every other
+        // component; it was read as rem (size 54 → ~1600 px glyphs, drawn as
+        // solid blocks). Captions appear only inside a placed caption
+        // component (a film drawing its own words got a second set), the
+        // captions strip honours position, and emphasis matches Turkish words
+        // ([^a-z0-9] stripped ı, ş, ğ, ü, ö, ç).
+        let player = include_str!("assets/player.html");
+        let editor = include_str!("assets/editor.html");
+        for (page, name, base) in [(player, "player", "340"), (editor, "editor", "280")] {
+            assert!(!page.contains("* kinP.size) + 'rem'"), "the {name} still reads caption size as rem");
+            assert!(page.contains(&format!("kinP.size * {base} / 1080")), "the {name} does not map size from 1080-wide pixels");
+            assert!(!page.contains("replace(/[^a-z0-9]/g, '')"), "the {name} still strips non-ASCII letters from words");
+            assert!(page.contains("replace(/[^\\p{L}\\p{N}]/gu, '')"), "the {name} does not keep Unicode letters");
+            assert!(page.contains("const kinOn ="), "the {name} draws captions without a caption component");
+        }
+        assert!(player.contains("sp.position.y * 100"), "the captions strip ignores position");
+        assert!(player.contains("var(--sb-size, 15.2px)"), "the captions strip ignores size");
+    }
+
+    #[test]
     fn html_scenes_come_from_the_shared_library_in_both_pages() {
         // One implementation, called by the player and by the editor stage,
         // and left alone by the canvas chain.

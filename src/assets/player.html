@@ -162,7 +162,7 @@ html.js #chapter:not(.show) { opacity: 0; }
 /* Subtitle bar / captions strip */
 #subbar { position: absolute; left: calc(16px * var(--sx)); right: calc(16px * var(--sx)); bottom: calc(10px * var(--sy)); top: auto; text-align: center; opacity: 0; pointer-events: none; z-index: 15; transition: opacity var(--dur-short) var(--ease-in-out); }
 #subbar.show { opacity: 1; }
-#subbar .sb-plate { display: inline-block; max-width: 100%; background: var(--vid-plate); border: 1px solid var(--vid-plate-border); border-radius: calc(6px * var(--sx)); padding: calc(4px * var(--sx)) calc(16px * var(--sx)); font-size: calc(15.2px * var(--sx)); font-weight: 600; color: var(--vid-ink-2); text-shadow: 0 2px 8px var(--shadow-vid); }
+#subbar .sb-plate { display: inline-block; max-width: 100%; background: var(--vid-plate); border: 1px solid var(--vid-plate-border); border-radius: calc(6px * var(--sx)); padding: calc(4px * var(--sx)) calc(16px * var(--sx)); font-size: calc(var(--sb-size, 15.2px) * var(--sx)); font-weight: 600; color: var(--vid-ink-2); text-shadow: 0 2px 8px var(--shadow-vid); }
 #subbar.bar-style .sb-plate { border-radius: calc(3px * var(--sx)); text-align: left; }
 
 /* Click to play overlay: TRANSPARENT - zero dark scrim covering video */
@@ -427,9 +427,11 @@ if (kinP.position && typeof kinP.position.y === 'number') {
   kin.style.transform = 'translateY(-50%)';
   kin.style.alignItems = 'center';
 }
+/* size is pixels in the 1080-wide drawing space (as for every component);
+   the overlays are laid out on a 340-px base stage and scaled by --sx. */
 if (typeof kinP.size === 'number' && kinP.size > 0) {
-  kin.style.setProperty('--kin-size', (1.88 * kinP.size) + 'rem');
-  kin.style.setProperty('--kin-long-size', (1.42 * kinP.size) + 'rem');
+  kin.style.setProperty('--kin-size', (kinP.size * 340 / 1080).toFixed(3) + 'px');
+  kin.style.setProperty('--kin-long-size', (kinP.size * 0.755 * 340 / 1080).toFixed(3) + 'px');
 }
 
 /* High-Retention Micro-Phrase Segmentation:
@@ -669,7 +671,7 @@ function draw() {
         el.textContent = w.text;
         el.dataset.id = w.id;
         if (kinP.fontFamily) el.style.fontFamily = fontFamily;
-        const clean = w.text.toLowerCase().replace(/[^a-z0-9]/g, '');
+        const clean = w.text.toLocaleLowerCase(D.lang || 'tr').replace(/[^\p{L}\p{N}]/gu, '');
         const isEmphasized = emSet.has(w.id) || emSet.has(clean) || emSet.has(w.text.trim());
         if (isEmphasized) {
           el.classList.add('kw-highlight');
@@ -827,7 +829,23 @@ function draw() {
   const subC = byId('subtitleBar').find(c => t >= c.start && t <= c.end) ||
                byId('captions').find(c => t >= c.start && t <= c.end);
   const sb = $('#subbar');
-  kin.style.display = subC ? 'none' : '';
+  /* Captions are drawn only where a caption component is placed: a film that
+     draws its own words (an HTML scene) must not get a second, uninvited set. */
+  const kinOn = byId('kineticWords').some(c => t >= c.start && t <= c.end);
+  kin.style.display = (!subC && kinOn) ? '' : 'none';
+  if (subC) {
+    const sp = subC.params || {};
+    if (sp.position && typeof sp.position.y === 'number') {
+      sb.style.top = (sp.position.y * 100) + '%';
+      sb.style.bottom = 'auto';
+      sb.style.transform = 'translateY(-50%)';
+    } else {
+      sb.style.top = ''; sb.style.bottom = ''; sb.style.transform = '';
+    }
+    if (typeof sp.size === 'number' && sp.size > 0) {
+      sb.style.setProperty('--sb-size', (sp.size * 340 / 1080).toFixed(3) + 'px');
+    }
+  }
   if (subC) {
     const phraseText = activePhrase ? activePhrase.words.map(w => w.text).join(' ') : '';
     if (sb._txt !== phraseText) {

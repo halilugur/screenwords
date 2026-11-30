@@ -135,7 +135,7 @@ p { margin: 0; text-wrap: pretty; }
 #editor-kinetic span {
   font-family: var(--font-display);
   font-weight: 900;
-  font-size: calc(24.77px * var(--sx));
+  font-size: calc(var(--kin-size, 24.77px) * var(--sx));
   line-height: 1.15;
   letter-spacing: -0.01em;
   text-transform: uppercase;
@@ -149,7 +149,7 @@ p { margin: 0; text-wrap: pretty; }
   padding: 0 1px;
   margin-inline: calc(4px * var(--sx));
 }
-#editor-kinetic.long span { font-size: calc(18.71px * var(--sx)); -webkit-text-stroke: calc(2px * var(--sx)) var(--vid-stroke); }
+#editor-kinetic.long span { font-size: calc(var(--kin-long-size, 18.71px) * var(--sx)); -webkit-text-stroke: calc(2px * var(--sx)) var(--vid-stroke); }
 #editor-kinetic.long span.now { transform: scale(1.08) translateY(-1px); }
 #editor-kinetic span.said {
   color: var(--vid-dim);
@@ -1032,6 +1032,21 @@ function updateStageAndPlayhead() {
   kin.style.setProperty('--kw-active-color', activeColor);
   kin.style.setProperty('--kw-emphasis-color', emphasisColor);
   if (kinP.fontFamily) kin.style.fontFamily = fontFamily;
+  /* Same rules as the player: shown only inside a placed caption component,
+     at its position, size in 1080-wide pixels (the editor's base stage is 280). */
+  const kinOn = flatComponents.some(c => (c.componentId === 'kineticWords' || c.componentId === 'captions') && t >= c.start && t <= c.end);
+  kin.style.display = kinOn ? '' : 'none';
+  if (kinP.position && typeof kinP.position.y === 'number') {
+    kin.style.bottom = 'auto'; kin.style.top = (kinP.position.y * 100) + '%'; kin.style.transform = 'translateY(-50%)';
+  } else {
+    kin.style.bottom = ''; kin.style.top = ''; kin.style.transform = '';
+  }
+  if (typeof kinP.size === 'number' && kinP.size > 0) {
+    kin.style.setProperty('--kin-size', (kinP.size * 280 / 1080).toFixed(3) + 'px');
+    kin.style.setProperty('--kin-long-size', (kinP.size * 0.755 * 280 / 1080).toFixed(3) + 'px');
+  } else {
+    kin.style.removeProperty('--kin-size'); kin.style.removeProperty('--kin-long-size');
+  }
 
   if (pIdx !== curPhraseIdx) {
     curPhraseIdx = pIdx;
@@ -1042,7 +1057,7 @@ function updateStageAndPlayhead() {
         el.textContent = w.text;
         el.dataset.id = w.id;
         if (kinP.fontFamily) el.style.fontFamily = fontFamily;
-        const clean = w.text.toLowerCase().replace(/[^a-z0-9]/g, '');
+        const clean = w.text.toLocaleLowerCase('tr').replace(/[^\p{L}\p{N}]/gu, '');
         const isEm = emSet.has(w.id) || emSet.has(clean) || emSet.has(w.text.trim());
         if (isEm) el.classList.add('kw-highlight');
         if (wordColors[w.id] || wordColors[clean] || wordColors[w.text.trim()]) {
