@@ -1788,7 +1788,7 @@ fn import_audio(doc: &mut Document, args: &Value) -> Result<Value, EditError> {
     if role == "voice" && has_words && args.get("align").and_then(Value::as_bool).unwrap_or(true) {
         let mut a = Value::obj();
         a.set("assetId", Value::str(&asset_id));
-        for k in ["language", "model"] {
+        for k in ["language", "model", "sayAs"] {
             if let Some(v) = args.get(k) {
                 a.set(k, v.clone());
             }
