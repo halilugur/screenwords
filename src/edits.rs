@@ -938,10 +938,38 @@ fn remove_by_id(
             .expect("track list");
         if let Some(pos) = items.iter().position(|c| c.get("id").and_then(Value::as_str) == Some(id.as_str())) {
             items.remove(pos);
+            if list == "audioEvents" {
+                drop_unused_audio(root);
+            }
             return Ok(());
         }
     }
     Err(EditError::NotFound { path: arg_name.into(), message: format!("no {list} item '{id}'") })
+}
+
+/// Drops audio assets nothing refers to any more (no audio event, clip or
+/// transcript): a narration embedded in the project is tens of megabytes,
+/// and a replaced one stayed in the file for good.
+pub(crate) fn drop_unused_audio(root: &mut Value) {
+    let mut used: Vec<String> = Vec::new();
+    let mut note = |v: Option<&Value>| {
+        if let Some(id) = v.and_then(|x| x.get("assetId")).and_then(Value::as_str) {
+            used.push(id.to_string());
+        }
+    };
+    for track in root.get("tracks").and_then(Value::as_array).into_iter().flatten() {
+        for list in ["audioEvents", "clips"] {
+            for item in track.get(list).and_then(Value::as_array).into_iter().flatten() {
+                note(Some(item));
+            }
+        }
+    }
+    for t in root.get("transcripts").and_then(Value::as_array).into_iter().flatten() {
+        note(Some(t));
+    }
+    if let Some(assets) = root.get_mut("assets").and_then(Value::as_array_mut) {
+        assets.retain(|a| a.get("kind").and_then(Value::as_str) != Some("audio") || a.get("id").and_then(Value::as_str).map_or(true, |id| used.iter().any(|u| u == id)));
+    }
 }
 
 // --- tracks --------------------------------------------------------------------

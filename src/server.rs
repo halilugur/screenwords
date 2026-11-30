@@ -184,7 +184,7 @@ fn tool_properties(name: &str) -> &'static str {
         "preview_frames" => r#"{"times": {"type": "array", "items": {"type": "number"}, "description": "seconds on the timeline; omit to look once inside every distinct stretch of the film (at most 12)"}, "scale": {"type": "number", "description": "0.1-1 of the frame size; chosen to fit the sheet when omitted"}, "format": {"type": "string", "enum": ["9:16", "16:9", "1:1", "4:5"], "description": "look at the film in another frame shape (its formats overrides applied)"}}"#,
         "import_image" => r#"{"page": {"type": "string", "description": "an http(s) page to screenshot"}, "url": {"type": "string", "description": "an image URL"}, "file": {"type": "string", "description": "a local image path"}, "name": {"type": "string", "description": "the file name to keep it under"}, "width": {"type": "number", "description": "page: viewport width, CSS px (default 1280)"}, "height": {"type": "number", "description": "page: viewport height (default 800)"}, "scale": {"type": "number", "description": "page: device pixels per CSS px, 1-3 (default 2)"}, "wait": {"type": "number", "description": "page: ms to wait after load (default 1200)"}, "full": {"type": "boolean", "description": "page: the whole page, not the first screen"}}"#,
         "undo" => r#"{"expectLabel": {"type": "string"}}"#,
-        "import_audio" => r#"{"file": {"type": "string", "description": "a local audio file (wav, m4a, mp3, flac, aiff…)"}, "role": {"type": "string", "enum": ["voice", "music", "sfx"], "description": "default voice"}, "start": {"type": "number", "description": "seconds on the timeline (default 0)"}, "gainDB": {"type": "number"}, "name": {"type": "string"}, "align": {"type": "boolean", "description": "voice: time the transcript's words to it (default true)"}, "language": {"type": "string"}, "model": {"type": "string", "description": "Whisper model for align (default base)"}, "sayAs": {"type": "object", "description": "voice: {written: reading} for words it was told to say otherwise (align_transcript)"}, "bpm": {"type": "number", "description": "music: its tempo, when known (generated at a set BPM), so snap_cuts_to_beats can use it"}, "firstBeat": {"type": "number", "description": "music: seconds into the file of the first beat (default 0)"}}"#,
+        "import_audio" => r#"{"file": {"type": "string", "description": "a local audio file (wav, m4a, mp3, flac, aiff…)"}, "role": {"type": "string", "enum": ["voice", "music", "sfx"], "description": "default voice"}, "start": {"type": "number", "description": "seconds on the timeline (default 0)"}, "gainDB": {"type": "number"}, "name": {"type": "string"}, "align": {"type": "boolean", "description": "voice: time the transcript's words to it (default true)"}, "replace": {"type": "boolean", "description": "voice: take the place of the narration already in the film (default true; false keeps both)"}, "language": {"type": "string"}, "model": {"type": "string", "description": "Whisper model for align (default base)"}, "sayAs": {"type": "object", "description": "voice: {written: reading} for words it was told to say otherwise (align_transcript)"}, "bpm": {"type": "number", "description": "music: its tempo, when known (generated at a set BPM), so snap_cuts_to_beats can use it"}, "firstBeat": {"type": "number", "description": "music: seconds into the file of the first beat (default 0)"}}"#,
         "import_video" => r#"{"file": {"type": "string", "description": "a local video file (mp4, mov, webm…)"}, "name": {"type": "string"}, "fps": {"type": "number", "description": "frames kept per second (default 24)"}, "width": {"type": "number", "description": "frame width in px (default 1080)"}, "start": {"type": "number", "description": "seconds into the file (default 0)"}, "duration": {"type": "number", "description": "seconds to keep (default: to the end, at most 20)"}}"#,
         "render_video" => r#"{"wait": {"type": "boolean", "description": "block until the MP4 is written instead of returning a task"}, "format": {"type": "string", "enum": ["9:16", "16:9", "1:1", "4:5"], "description": "render the film in another frame shape: each component's formats override applies; the MP4 is <name>-16x9.mp4 etc."}}"#,
         "start_from_template" => r#"{"template": {"type": "string", "enum": ["explainer-short", "news-short", "deep-dive"]}, "sections": {"type": "array", "description": "the narration, beat by beat", "items": {"type": "object", "properties": {"beat": {"type": "string"}, "text": {"type": "string"}, "title": {"type": "string", "description": "the chapter's name (a deep-dive chapter's question)"}}, "required": ["beat", "text"]}}, "language": {"type": "string", "description": "e.g. tr, en"}}"#,
@@ -216,7 +216,7 @@ const TOOLS: &[ToolSpec] = &[
     ToolSpec { name: "get_task", description: "A background task (render_video starts one): {taskId, waitSeconds? (≤ 60, wait for it to finish first)} returns status working | completed | failed, progress {done, total, percent}, elapsedSeconds, and result or error once done. Without taskId: every recent task." },
     ToolSpec { name: "preview_frames", description: "LOOK at the film before rendering it: draws moments exactly as render_video would and returns sheet (one PNG with every moment side by side, each under its time — open it), frames [{time, path, detail, components [{id, componentId, box}]}], problems (a component runs off the frame or sits against its edge — unless its params say bleed: true — painted nothing, or threw; read from the pixels each component really painted) overlaps (two placed components covering each other) and sparse (frames that are mostly bare backdrop: detail, the share of the drawn frame with anything on it, below 22 % — add a picture made for the topic or a bigger visual). times? [seconds]; without it, one moment inside every distinct stretch of the film. A few seconds per call: check after every round of edits, fix, look again." },
     ToolSpec { name: "import_image", description: "Bring a picture into the project: page (an http(s) URL — a screenshot of the real page, width? x height? CSS px at scale? 2, full? for the whole page), url (an image URL) or file (a local image). Saved under media/ in the project; returns src (e.g. media/home.png) for imageOverlay {src} or, in a code overlay, sw.image(ctx, params.image, x, y, w, h, {radius, fit, focus, zoom})." },
-    ToolSpec { name: "import_audio", description: "Bring a recorded or generated sound into the film: file (any format ffmpeg reads; it is converted to 48 kHz mono WAV and embedded as a data URI), role voice | music | sfx (default voice), start? seconds, gainDB?, name?. A voice becomes the transcript's audio and, unless align is false, its words are timed to it (align_transcript); the film is lengthened to fit. Returns assetId, eventId, durationSeconds and the alignment." },
+    ToolSpec { name: "import_audio", description: "Bring a recorded or generated sound into the film: file (any format ffmpeg reads; it is converted to 48 kHz mono WAV and embedded as a data URI), role voice | music | sfx (default voice), start? seconds, gainDB?, name?. A voice becomes the transcript's audio and, unless align is false, its words are timed to it (align_transcript); the film is lengthened to fit. Returns assetId, eventId, durationSeconds and the alignment. A new voice takes the place of the narration already in the film, whose embedded audio leaves the project (replace: false keeps both)." },
     ToolSpec { name: "import_video", description: "Bring footage into the film (an AI-generated clip, B-roll): file (any format ffmpeg reads), fps? (default 24), width? (default 1080), start? / duration? seconds (at most 20 s are kept). The clip is written as still frames under media/<name>/ and played frame by frame by the videoClip component (deterministic in renders, embedded on export). Returns frames (the src list), fps, durationSeconds, width, height, and the add_component call to place it." },
     ToolSpec { name: "align_transcript", description: "Time the transcript's words to their audio: Whisper (the local `whisper` command, model? default base, language? default the transcript's) hears the voice, and its words — misspelled, split or merged as they may be — are aligned letter by letter onto the words you wrote, so captions and word anchors land on the voice. Or pass words [{text, start, end}] from another recognizer. sayAs {written: reading} gives words the voice was told to say otherwise (ChatGPT read as Çet Ci Pi Ti), so they match as said. Returns coverage (share of letters paired), interpolatedWords and differences [{wordId, at, written, said?, heard, agreement, distance}]: every word heard otherwise than written — the voice misread it or the recognizer misheard it (numbers said as words come back as digits); listen to those, and re-record the lines that are really wrong." },
     ToolSpec { name: "undo", description: "One undo step; expectLabel? refuses unless the step has this label." },
@@ -1701,6 +1701,16 @@ fn import_audio(doc: &mut Document, args: &Value) -> Result<Value, EditError> {
     let name = args.get("name").and_then(Value::as_str).map(str::to_string)
         .unwrap_or_else(|| path.file_stem().and_then(|s| s.to_str()).unwrap_or("audio").to_string());
     let mut root = doc.project().root.clone();
+    // A film has one narration: a new voice takes the place of the one there
+    // (replace: false keeps both, for a voice brought in piece by piece).
+    let replaced = role == "voice" && args.get("replace").and_then(Value::as_bool).unwrap_or(true);
+    if replaced {
+        for track in root.get_mut("tracks").and_then(Value::as_array_mut).into_iter().flatten() {
+            if let Some(events) = track.get_mut("audioEvents").and_then(Value::as_array_mut) {
+                events.retain(|e| e.get("role").and_then(Value::as_str) != Some("voice"));
+            }
+        }
+    }
     let taken = |root: &Value, key: &str, id: &str| -> bool {
         match key {
             "asset" => root.get("assets").and_then(Value::as_array).map(|a| a.iter().any(|x| x.get("id").and_then(Value::as_str) == Some(id))).unwrap_or(false),
@@ -1763,6 +1773,9 @@ fn import_audio(doc: &mut Document, args: &Value) -> Result<Value, EditError> {
         if let Some(t) = root.get_mut("transcripts").and_then(Value::as_array_mut).and_then(|ts| ts.first_mut()) {
             t.set("assetId", Value::str(&asset_id));
         }
+    }
+    if replaced {
+        crate::edits::drop_unused_audio(&mut root);
     }
     let end = start + duration;
     let current = root.get("settings").and_then(|s| s.get("targetDuration")).and_then(crate::rational::RationalTime::from_json).map(|r| r.seconds()).unwrap_or(0.0);
@@ -2232,6 +2245,41 @@ mod tests {
         assert_eq!(diffs.len(), 1, "{diffs:?}");
         assert_eq!(diffs[0].get("written").and_then(Value::as_str), Some("token"));
         assert_eq!(diffs[0].get("heard").and_then(Value::as_str), Some("tokun"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_voice_replaces_the_old_one_and_its_embedded_audio() {
+        // A re-voiced 8-minute film kept both narrations in project.json
+        // (58 MB each) and would have played both.
+        let (server, dir) = authored("Bir iki üç dört.");
+        let mut doc = server.document.lock().unwrap();
+        let voices = |doc: &Document| -> (usize, usize) {
+            let p = doc.project();
+            let events = p.tracks().iter().flat_map(|t| t.audio_events().to_vec()).filter(|e| e.get("role").and_then(Value::as_str) == Some("voice")).count();
+            let assets = p.root.get("assets").and_then(Value::as_array).map(|a| a.iter().filter(|x| x.get("kind").and_then(Value::as_str) == Some("audio")).count()).unwrap_or(0);
+            (events, assets)
+        };
+        for (name, seconds) in [("ilk", 2), ("yeni", 3)] {
+            let samples: Vec<f32> = (0..24_000 * seconds).map(|i| (i as f32 * 0.03).sin() * 0.3).collect();
+            let path = dir.join(format!("{name}.wav"));
+            std::fs::write(&path, crate::tts::wav::wav_bytes(&samples, 24_000)).unwrap();
+            let mut a = Value::obj();
+            a.set("file", Value::str(path.to_str().unwrap()));
+            a.set("align", Value::Bool(false));
+            call_tool(&server, &mut doc, "import_audio", &a).unwrap();
+            assert_eq!(voices(&doc), (1, 1), "after {name}");
+        }
+        assert!((doc.project().settings().target_duration().unwrap().seconds() - 3.5).abs() < 0.01, "the new voice sets the length");
+        // removing an audio event drops its asset too
+        let mut m = Value::obj();
+        m.set("file", Value::str(dir.join("ilk.wav").to_str().unwrap()));
+        m.set("role", Value::str("music"));
+        let event = call_tool(&server, &mut doc, "import_audio", &m).unwrap().get("eventId").and_then(Value::as_str).unwrap().to_string();
+        assert_eq!(voices(&doc).1, 2);
+        let edits = Value::parse(&format!(r#"{{"edits":[{{"tool":"remove_audio","arguments":{{"eventId":"{event}"}}}}]}}"#)).unwrap();
+        call_tool(&server, &mut doc, "apply_edits", &edits).unwrap();
+        assert_eq!(voices(&doc), (1, 1), "the removed music's audio left the project");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
