@@ -49,6 +49,12 @@ Usage:
       list_chapters with the YouTube description and issues.
   screenwords srt <project> [--format srt|vtt] [--max-chars N] [--out FILE]
       export_subtitles of the edited transcript.
+  screenwords check-voice <audio> (--text T | --text-file F) [--language tr]
+                 [--model base] [--say-as FILE.json]
+      Hear a recording with Whisper and compare it to the text it reads:
+      prints JSON {coverage, differenceCount, differences [{index, written,
+      said?, heard, agreement, distance}]}, the words heard otherwise than written.
+      --say-as holds {written: reading} for words read otherwise on purpose.
   screenwords mcp
       The stdio MCP proxy (the screenwords-mcp helper's role). Env:
       SCREENWORDS_MCP_TOKEN (required), SCREENWORDS_MCP_PORT (default 47823),
@@ -97,10 +103,54 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
         "chapters" => cmd_chapters(&args[1..]),
         "srt" => cmd_srt(&args[1..]),
         "tts" => cmd_tts(&args[1..]),
+        "check-voice" => cmd_check_voice(&args[1..]),
         "mcp" => cmd_mcp(),
         "call" => cmd_call(&args[1..]),
         other => Err(format!("unknown command '{other}'")),
     }
+}
+
+// --- check-voice ------------------------------------------------------------------------
+
+fn cmd_check_voice(args: &[String]) -> Result<ExitCode, String> {
+    let audio = args.first().filter(|a| !a.starts_with("--")).ok_or("check-voice needs an audio file")?;
+    let opt = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    let text = match (opt("--text"), opt("--text-file")) {
+        (Some(t), _) => t,
+        (None, Some(f)) => std::fs::read_to_string(&f).map_err(|e| format!("cannot read {f}: {e}"))?,
+        (None, None) => return Err("check-voice needs --text or --text-file".into()),
+    };
+    let say_as: Vec<(String, String)> = match opt("--say-as") {
+        Some(f) => {
+            let v = Value::parse(&std::fs::read_to_string(&f).map_err(|e| format!("cannot read {f}: {e}"))?).map_err(|e| format!("{f}: {e}"))?;
+            v.as_object().ok_or(format!("{f}: expected {{written: reading}}"))?.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()
+        }
+        None => Vec::new(),
+    };
+    let language = opt("--language").unwrap_or_else(|| "tr".into());
+    let model = opt("--model").unwrap_or_else(|| "base".into());
+    let heard = screenwords::align::run_whisper(Path::new(audio), &language, &model)?;
+    let script: Vec<String> = text.split_whitespace().map(str::to_string).collect();
+    let (_, stats, differences) = screenwords::align::check(&script, &say_as, &heard);
+    let mut r = Value::obj();
+    r.set("words", Value::Int(script.len() as i64));
+    r.set("coverage", Value::from_f64((stats.coverage * 1000.0).round() / 1000.0));
+    r.set("differenceCount", Value::Int(differences.len() as i64));
+    r.set(
+        "differences",
+        Value::Array(
+            differences
+                .iter()
+                .map(|d| {
+                    let mut o = screenwords::align::difference_json(d);
+                    o.set("index", Value::Int(d.index as i64));
+                    o
+                })
+                .collect(),
+        ),
+    );
+    println!("{}", r.to_string_pretty(false));
+    Ok(ExitCode::SUCCESS)
 }
 
 // --- validate ---------------------------------------------------------------------------

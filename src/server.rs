@@ -218,7 +218,7 @@ const TOOLS: &[ToolSpec] = &[
     ToolSpec { name: "import_image", description: "Bring a picture into the project: page (an http(s) URL — a screenshot of the real page, width? x height? CSS px at scale? 2, full? for the whole page), url (an image URL) or file (a local image). Saved under media/ in the project; returns src (e.g. media/home.png) for imageOverlay {src} or, in a code overlay, sw.image(ctx, params.image, x, y, w, h, {radius, fit, focus, zoom})." },
     ToolSpec { name: "import_audio", description: "Bring a recorded or generated sound into the film: file (any format ffmpeg reads; it is converted to 48 kHz mono WAV and embedded as a data URI), role voice | music | sfx (default voice), start? seconds, gainDB?, name?. A voice becomes the transcript's audio and, unless align is false, its words are timed to it (align_transcript); the film is lengthened to fit. Returns assetId, eventId, durationSeconds and the alignment." },
     ToolSpec { name: "import_video", description: "Bring footage into the film (an AI-generated clip, B-roll): file (any format ffmpeg reads), fps? (default 24), width? (default 1080), start? / duration? seconds (at most 20 s are kept). The clip is written as still frames under media/<name>/ and played frame by frame by the videoClip component (deterministic in renders, embedded on export). Returns frames (the src list), fps, durationSeconds, width, height, and the add_component call to place it." },
-    ToolSpec { name: "align_transcript", description: "Time the transcript's words to their audio: Whisper (the local `whisper` command, model? default base, language? default the transcript's) hears the voice, and its words — misspelled, split or merged as they may be — are aligned letter by letter onto the words you wrote, so captions and word anchors land on the voice. Or pass words [{text, start, end}] from another recognizer. sayAs {written: reading} gives words the voice was told to say otherwise (ChatGPT read as Çet Ci Pi Ti), so they match as said. Returns coverage (share of letters paired), interpolatedWords and differences [{wordId, at, written, said?, heard, agreement}]: every word heard otherwise than written — the voice misread it or the recognizer misheard it (numbers said as words come back as digits); listen to those, and re-record the lines that are really wrong." },
+    ToolSpec { name: "align_transcript", description: "Time the transcript's words to their audio: Whisper (the local `whisper` command, model? default base, language? default the transcript's) hears the voice, and its words — misspelled, split or merged as they may be — are aligned letter by letter onto the words you wrote, so captions and word anchors land on the voice. Or pass words [{text, start, end}] from another recognizer. sayAs {written: reading} gives words the voice was told to say otherwise (ChatGPT read as Çet Ci Pi Ti), so they match as said. Returns coverage (share of letters paired), interpolatedWords and differences [{wordId, at, written, said?, heard, agreement, distance}]: every word heard otherwise than written — the voice misread it or the recognizer misheard it (numbers said as words come back as digits); listen to those, and re-record the lines that are really wrong." },
     ToolSpec { name: "undo", description: "One undo step; expectLabel? refuses unless the step has this label." },
     ToolSpec { name: "redo", description: "One redo step." },
 ];
@@ -1902,7 +1902,7 @@ fn align_transcript(doc: &mut Document, args: &Value) -> Result<Value, EditError
         .and_then(Value::as_object)
         .map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect())
         .unwrap_or_default();
-    let spoken: Vec<String> = script.iter().map(|w| crate::align::spoken_form(w, &say_as)).collect();
+
     if script.is_empty() {
         return Err(bad("transcript", "the project has no transcript words to time (author_transcript first)"));
     }
@@ -1944,7 +1944,7 @@ fn align_transcript(doc: &mut Document, args: &Value) -> Result<Value, EditError
         }
         (heard.into_iter().map(|(w, s, e)| (w, s + offset, e + offset)).collect(), format!("whisper {model}"))
     };
-    let (spans, stats) = crate::align::align_words(&spoken, &heard);
+    let (spans, stats, differences) = crate::align::check(&script, &say_as, &heard);
     let mut root = doc.project().root.clone();
     set_word_times(&mut root, &spans);
     let last = spans.last().map(|s| s.1).unwrap_or(0.0);
@@ -1961,21 +1961,12 @@ fn align_transcript(doc: &mut Document, args: &Value) -> Result<Value, EditError
     r.set("coverage", Value::from_f64((stats.coverage * 1000.0).round() / 1000.0));
     r.set("interpolatedWords", Value::Int(stats.interpolated_words as i64));
     // The voice's check-list: words heard otherwise than written, in order.
-    let differences: Vec<Value> = stats
-        .words
+    let differences: Vec<Value> = differences
         .iter()
-        .enumerate()
-        .filter(|(_, w)| w.distance > 0)
-        .map(|(i, w)| {
-            let mut o = Value::obj();
-            o.set("wordId", Value::str(&ids[i]));
-            o.set("at", Value::from_f64((spans[i].0 * 100.0).round() / 100.0));
-            o.set("written", Value::str(&script[i]));
-            if spoken[i] != script[i] {
-                o.set("said", Value::str(&spoken[i]));
-            }
-            o.set("heard", Value::str(&w.heard));
-            o.set("agreement", Value::from_f64((w.agreement * 100.0).round() / 100.0));
+        .map(|d| {
+            let mut o = crate::align::difference_json(d);
+            o.set("wordId", Value::str(&ids[d.index]));
+            o.set("at", Value::from_f64((spans[d.index].0 * 100.0).round() / 100.0));
             o
         })
         .collect();

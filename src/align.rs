@@ -272,6 +272,55 @@ pub fn align_words(script: &[String], heard: &[Heard]) -> (Vec<(f64, f64)>, Alig
     (out, stats)
 }
 
+/// A word the voice was meant to say and what was heard instead.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Difference {
+    /// Its index in the script.
+    pub index: usize,
+    pub written: String,
+    /// How the voice was told to say it, where that differs from the spelling.
+    pub said: Option<String>,
+    pub heard: String,
+    pub agreement: f64,
+    /// Letters to change between what was said and what was heard.
+    pub distance: usize,
+}
+
+/// Aligns a script, read with its `say_as` readings, to what was heard:
+/// the words' times, the stats, and every word heard otherwise than said.
+pub fn check(script: &[String], say_as: &[(String, String)], heard: &[Heard]) -> (Vec<(f64, f64)>, AlignStats, Vec<Difference>) {
+    let spoken: Vec<String> = script.iter().map(|w| spoken_form(w, say_as)).collect();
+    let (spans, stats) = align_words(&spoken, heard);
+    let differences = stats
+        .words
+        .iter()
+        .enumerate()
+        .filter(|(_, w)| w.distance > 0)
+        .map(|(i, w)| Difference {
+            index: i,
+            written: script[i].clone(),
+            said: (spoken[i] != script[i]).then(|| spoken[i].clone()),
+            heard: w.heard.clone(),
+            agreement: w.agreement,
+            distance: w.distance,
+        })
+        .collect();
+    (spans, stats, differences)
+}
+
+/// A difference as JSON: {written, said?, heard, agreement}.
+pub fn difference_json(d: &Difference) -> Value {
+    let mut o = Value::obj();
+    o.set("written", Value::str(&d.written));
+    if let Some(said) = &d.said {
+        o.set("said", Value::str(said));
+    }
+    o.set("heard", Value::str(&d.heard));
+    o.set("agreement", Value::from_f64((d.agreement * 100.0).round() / 100.0));
+    o.set("distance", Value::Int(d.distance as i64));
+    o
+}
+
 fn edit_distance(a: &[char], b: &[char]) -> usize {
     let mut row: Vec<usize> = (0..=b.len()).collect();
     for (i, ca) in a.iter().enumerate() {
