@@ -184,7 +184,7 @@ fn tool_properties(name: &str) -> &'static str {
         "preview_frames" => r#"{"times": {"type": "array", "items": {"type": "number"}, "description": "seconds on the timeline; omit to look once inside every distinct stretch of the film (at most 12)"}, "scale": {"type": "number", "description": "0.1-1 of the frame size; chosen to fit the sheet when omitted"}, "format": {"type": "string", "enum": ["9:16", "16:9", "1:1", "4:5"], "description": "look at the film in another frame shape (its formats overrides applied)"}}"#,
         "import_image" => r#"{"page": {"type": "string", "description": "an http(s) page to screenshot"}, "url": {"type": "string", "description": "an image URL"}, "file": {"type": "string", "description": "a local image path"}, "name": {"type": "string", "description": "the file name to keep it under"}, "width": {"type": "number", "description": "page: viewport width, CSS px (default 1280)"}, "height": {"type": "number", "description": "page: viewport height (default 800)"}, "scale": {"type": "number", "description": "page: device pixels per CSS px, 1-3 (default 2)"}, "wait": {"type": "number", "description": "page: ms to wait after load (default 1200)"}, "full": {"type": "boolean", "description": "page: the whole page, not the first screen"}}"#,
         "undo" => r#"{"expectLabel": {"type": "string"}}"#,
-        "import_audio" => r#"{"file": {"type": "string", "description": "a local audio file (wav, m4a, mp3, flac, aiff…)"}, "role": {"type": "string", "enum": ["voice", "music", "sfx"], "description": "default voice"}, "start": {"type": "number", "description": "seconds on the timeline (default 0)"}, "gainDB": {"type": "number"}, "name": {"type": "string"}, "align": {"type": "boolean", "description": "voice: time the transcript's words to it (default true)"}, "language": {"type": "string"}, "model": {"type": "string", "description": "Whisper model for align (default base)"}}"#,
+        "import_audio" => r#"{"file": {"type": "string", "description": "a local audio file (wav, m4a, mp3, flac, aiff…)"}, "role": {"type": "string", "enum": ["voice", "music", "sfx"], "description": "default voice"}, "start": {"type": "number", "description": "seconds on the timeline (default 0)"}, "gainDB": {"type": "number"}, "name": {"type": "string"}, "align": {"type": "boolean", "description": "voice: time the transcript's words to it (default true)"}, "language": {"type": "string"}, "model": {"type": "string", "description": "Whisper model for align (default base)"}, "bpm": {"type": "number", "description": "music: its tempo, when known (generated at a set BPM), so snap_cuts_to_beats can use it"}, "firstBeat": {"type": "number", "description": "music: seconds into the file of the first beat (default 0)"}}"#,
         "import_video" => r#"{"file": {"type": "string", "description": "a local video file (mp4, mov, webm…)"}, "name": {"type": "string"}, "fps": {"type": "number", "description": "frames kept per second (default 24)"}, "width": {"type": "number", "description": "frame width in px (default 1080)"}, "start": {"type": "number", "description": "seconds into the file (default 0)"}, "duration": {"type": "number", "description": "seconds to keep (default: to the end, at most 20)"}}"#,
         "render_video" => r#"{"wait": {"type": "boolean", "description": "block until the MP4 is written instead of returning a task"}, "format": {"type": "string", "enum": ["9:16", "16:9", "1:1", "4:5"], "description": "render the film in another frame shape: each component's formats override applies; the MP4 is <name>-16x9.mp4 etc."}}"#,
         "start_from_template" => r#"{"template": {"type": "string", "enum": ["explainer-short", "news-short", "deep-dive"]}, "sections": {"type": "array", "description": "the narration, beat by beat", "items": {"type": "object", "properties": {"beat": {"type": "string"}, "text": {"type": "string"}}, "required": ["beat", "text"]}}, "language": {"type": "string", "description": "e.g. tr, en"}}"#,
@@ -1742,6 +1742,14 @@ fn import_audio(doc: &mut Document, args: &Value) -> Result<Value, EditError> {
     event.set("role", Value::str(role));
     event.set("sourceStart", zero);
     event.set("start", crate::rational::RationalTime::from_seconds(start, 1000).to_json());
+    // Music made at a known tempo carries it, so cuts can be put on its beat.
+    if let Some(bpm) = args.get("bpm").and_then(Value::as_f64) {
+        if role != "music" || !(30.0..=300.0).contains(&bpm) {
+            return Err(bad("bpm", "the tempo of a music file, 30-300"));
+        }
+        event.set("bpm", Value::from_f64(bpm));
+        event.set("firstBeat", Value::from_f64(args.get("firstBeat").and_then(Value::as_f64).unwrap_or(0.0)));
+    }
     {
         let tracks = root.get_mut("tracks").and_then(Value::as_array_mut).ok_or_else(|| bad("project", "the project has no tracks"))?;
         let idx = tracks.iter().position(|t| t.get("role").and_then(Value::as_str) == Some(role))
@@ -2193,6 +2201,34 @@ mod tests {
         let t = reads::get_transcript(doc.project(), &Value::obj()).unwrap();
         let text = t.get("transcript").and_then(Value::as_str).unwrap().to_string();
         assert!(text.contains("1.200") && text.contains("token"), "token takes tokun's time: {text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn imported_music_with_a_tempo_gives_the_cuts_their_beat() {
+        let (server, dir) = authored("Bir iki üç dört beş altı yedi sekiz dokuz on on bir on iki");
+        let music: Vec<f32> = (0..24_000 * 8).map(|i| (i as f32 * 0.02).sin() * 0.2).collect();
+        let path = dir.join("muzik.wav");
+        std::fs::write(&path, crate::tts::wav::wav_bytes(&music, 24_000)).unwrap();
+        let mut doc = server.document.lock().unwrap();
+        let mut m = Value::obj();
+        m.set("file", Value::str(path.to_str().unwrap()));
+        m.set("role", Value::str("voice"));
+        m.set("bpm", Value::from_f64(120.0));
+        assert!(call_tool(&server, &mut doc, "import_audio", &m).is_err(), "a voice has no tempo");
+        m.set("role", Value::str("music"));
+        m.set("firstBeat", Value::from_f64(0.1));
+        call_tool(&server, &mut doc, "import_audio", &m).unwrap();
+        let edits = Value::parse(r#"{"edits":[
+            {"tool":"add_component","arguments":{"componentId":"htmlOverlay_a","start":{"seconds":0},"end":{"wordId":"w5","offset":-0.13},"params":{"html":"a"}}},
+            {"tool":"add_component","arguments":{"componentId":"htmlOverlay_b","start":{"wordId":"w5","offset":-0.13},"end":{"wordId":"w12"},"params":{"html":"b"}}},
+            {"tool":"snap_cuts_to_beats","arguments":{}}]}"#).unwrap();
+        call_tool(&server, &mut doc, "apply_edits", &edits).unwrap();
+        let p = doc.project();
+        let b = p.components().into_iter().find(|c| c.get("componentId").and_then(Value::as_str) == Some("htmlOverlay_b")).unwrap().clone();
+        let cut = p.component_window(&b).unwrap().0.seconds();
+        let k = (cut - 0.1) / 0.5;
+        assert!((k - k.round()).abs() < 1e-3, "the cut {cut} sits on the 120 BPM grid from 0.1 s");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -666,7 +666,7 @@ pub fn project_for_format(project: &Project, format: &str) -> Result<Project, St
 }
 
 /// `snap_cuts_to_beats {maxShift?}`: every scene change lands on the
-/// generated music's nearest beat. A cut stays anchored to its word; only
+/// music's nearest beat (an add_music bed, or music imported with its bpm). A cut stays anchored to its word; only
 /// its offset moves, by at most `maxShift` seconds (default half a beat, at
 /// most 0.35), and the
 /// scenes that meet there move together. A transition across a cut moves
@@ -688,10 +688,14 @@ fn snap_cuts_to_beats(root: &mut Value, fx: &mut SideEffects, args: &Value) -> R
         .and_then(|a| a.get("source"))
         .and_then(|s| s.get("synth"))
         .cloned();
+    // A generated bed's beat follows from its mood and seed; imported music
+    // says its tempo (import_audio {bpm, firstBeat}).
     let beat = synth
         .as_ref()
         .and_then(|s| crate::audio::beat_seconds(s.get("music").and_then(Value::as_str)?, s.get("seed").and_then(Value::as_i64)? as u32))
-        .ok_or_else(|| EditError::Validation { path: "music".into(), message: "the music's beat is known only for add_music beds".into() })?;
+        .or_else(|| music.get("bpm").and_then(Value::as_f64).map(|bpm| 60.0 / bpm))
+        .ok_or_else(|| EditError::Validation { path: "music".into(), message: "the music's beat is unknown: use add_music, or import_audio {role: music, bpm}".into() })?;
+    let first_beat = music.get("firstBeat").and_then(Value::as_f64).unwrap_or(0.0);
     // Half a beat reaches a beat from anywhere; past 0.35 s a cut drifts
     // visibly off its word, so slow music leaves some cuts where they are.
     let max_shift = args.get("maxShift").and_then(Value::as_f64).unwrap_or((beat / 2.0 + 1e-6).min(0.35));
@@ -699,7 +703,7 @@ fn snap_cuts_to_beats(root: &mut Value, fx: &mut SideEffects, args: &Value) -> R
         return Err(EditError::Validation { path: "maxShift".into(), message: "seconds, 0 to 1".into() });
     }
     let secs = |v: Option<&Value>| v.and_then(|x| project.resolve_time(x).or_else(|| Project::anchor_offset(x))).map(|t| t.seconds()).unwrap_or(0.0);
-    let origin = secs(music.get("start")) - secs(music.get("sourceStart"));
+    let origin = secs(music.get("start")) - secs(music.get("sourceStart")) + first_beat;
     let nearest = |t: f64| origin + ((t - origin) / beat).round() * beat;
 
     // Scene changes: where a scene (Scenes track, an HTML scene, footage,
