@@ -604,6 +604,17 @@ mod tests {
     }
 
     #[test]
+    fn html_scene_text_beside_child_elements_is_measured() {
+        // "→ konuşmayı<br>öğreniyor" has a <br> child, so it was not a leaf
+        // and its text was never measured: it sat on the frame's bottom edge
+        // and nothing reported it.
+        let tool = include_str!("../tools/preview-frames.mjs");
+        assert!(tool.contains("n.nodeType === 3 && n.textContent.trim()"), "an element's own text nodes are not looked at");
+        assert!(tool.contains("if (el.firstElementChild && !own.length) continue;"), "elements with children and text of their own are skipped");
+        assert!(!tool.contains("el.tagName === 'STYLE' || el.firstElementChild) continue"), "the old leaf-only rule is back");
+    }
+
+    #[test]
     fn a_bare_frame_is_called_out_with_what_is_on_it() {
         // The first rehearsal: "Hangi kelime" alone on flat espresso.
         let frames = vec![

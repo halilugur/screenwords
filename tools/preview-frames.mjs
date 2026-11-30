@@ -86,13 +86,21 @@ const PAGE_MEASURE = `(() => {
       if (scene) {
         /* an HTML scene: the boxes of what it shows, leaf by leaf */
         let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+        const range = document.createRange();
         for (const el of scene.shadowRoot.querySelectorAll('*')) {
-          if (el.tagName === 'STYLE' || el.firstElementChild) continue;
+          if (el.tagName === 'STYLE') continue;
+          /* a leaf, or an element with text of its own beside its children
+             (a line broken with <br>, a word next to a highlighted span):
+             that text was skipped, so it could leave the frame unseen */
+          const own = [...el.childNodes].filter(n => n.nodeType === 3 && n.textContent.trim());
+          if (el.firstElementChild && !own.length) continue;
           const look = getComputedStyle(el);
           if (look.visibility === 'hidden' || look.display === 'none' || Number(look.opacity) < 0.05) continue;
-          const q = el.getBoundingClientRect();
-          if (!q.width || !q.height) continue;
-          l = Math.min(l, q.left); t = Math.min(t, q.top); r = Math.max(r, q.right); b = Math.max(b, q.bottom);
+          const rects = el.firstElementChild ? own.flatMap(n => { range.selectNodeContents(n); return [...range.getClientRects()]; }) : [el.getBoundingClientRect()];
+          for (const q of rects) {
+            if (!q.width || !q.height) continue;
+            l = Math.min(l, q.left); t = Math.min(t, q.top); r = Math.max(r, q.right); b = Math.max(b, q.bottom);
+          }
         }
         if (r > l && b > t) row.box = { x: (l - stage.left) / stage.width, y: (t - stage.top) / stage.height, w: (r - l) / stage.width, h: (b - t) / stage.height };
       } else if (domId) {
