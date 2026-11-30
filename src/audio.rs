@@ -373,6 +373,106 @@ pub fn sound(kind: &str, seed: u32) -> Option<Vec<f32>> {
     Some(out)
 }
 
+// ---------- the beat of a recording ----------
+
+/// A recording's beat grid.
+pub struct Beat {
+    pub bpm: f64,
+    /// Seconds into the recording of its first beat.
+    pub first: f64,
+    /// How far the beats stand out of everything between them (1 = not at
+    /// all; a drum loop is well above 3).
+    pub clarity: f64,
+    /// Until when the music is still at full level: where an ending or a
+    /// fade drops it 12 dB under its body for good.
+    pub full_until: f64,
+}
+
+/// The onset curve's step: 10 ms.
+const ONSET_STEP_S: f64 = 0.01;
+
+/// How much louder each 10 ms is than the one before, for the whole sound
+/// and for its low end (the kick): where notes and drums begin.
+fn onsets(samples: &[f32], rate: u32) -> (Vec<f32>, Vec<f32>) {
+    let hop = ((rate as f64 * ONSET_STEP_S) as usize).max(1);
+    let keep = (-TAU * 150.0 / rate as f32).exp();
+    let mut low = 0.0f32;
+    let (mut all, mut bass) = (Vec::new(), Vec::new());
+    for chunk in samples.chunks(hop) {
+        let (mut e_all, mut e_low) = (0.0f32, 0.0f32);
+        for s in chunk {
+            low = low * keep + s * (1.0 - keep);
+            e_all += s * s;
+            e_low += low * low;
+        }
+        all.push((e_all / chunk.len() as f32 + 1e-7).ln());
+        bass.push((e_low / chunk.len() as f32 + 1e-7).ln());
+    }
+    let rise = |v: &[f32]| -> Vec<f32> { std::iter::once(0.0).chain(v.windows(2).map(|w| (w[1] - w[0]).max(0.0))).collect() };
+    let onset: Vec<f32> = rise(&all).iter().zip(rise(&bass)).map(|(a, b)| a + b).collect();
+    (onset, all)
+}
+
+/// The beat of `samples`: the tempo and phase whose grid collects the most
+/// onsets. `near` is the tempo the music was made at, when known (the
+/// search stays within 2 BPM of it); without it 60–180 BPM is searched,
+/// leaning towards the middle so half and double tempo lose to the tempo
+/// a listener would tap.
+pub fn beat(samples: &[f32], rate: u32, near: Option<f64>) -> Option<Beat> {
+    let (onset, level) = onsets(samples, rate);
+    let mean = onset.iter().sum::<f32>() / onset.len().max(1) as f32;
+    if onset.len() < 400 || mean <= 0.0 {
+        return None;
+    }
+    let at = |seconds: f64| -> f32 {
+        let pos = seconds / ONSET_STEP_S;
+        let i = pos as usize;
+        if i + 1 >= onset.len() { 0.0 } else { onset[i] + (onset[i + 1] - onset[i]) * (pos - i as f64) as f32 }
+    };
+    let length = onset.len() as f64 * ONSET_STEP_S;
+    let score = |bpm: f64, phase: f64| -> f64 {
+        let period = 60.0 / bpm;
+        let beats = ((length - phase) / period) as usize;
+        (0..beats).map(|k| at(phase + k as f64 * period) as f64).sum::<f64>() / beats.max(1) as f64
+    };
+    // (score, bpm, phase), searched coarsely and then around the best.
+    let search = |tempos: &mut dyn Iterator<Item = f64>, phase_step: f64, around: Option<f64>| {
+        let mut best = (0.0f64, 0.0f64, 0.0f64);
+        for bpm in tempos {
+            let period = 60.0 / bpm;
+            let lean = if near.is_some() { 1.0 } else { (-0.5 * (bpm / 120.0).log2().powi(2)).exp() };
+            let (from, to) = around.map_or((0.0, period), |p| (p - 0.01, p + 0.01));
+            let mut phase = from;
+            while phase < to {
+                let s = score(bpm, phase.rem_euclid(period)) * lean;
+                if s > best.0 {
+                    best = (s, bpm, phase.rem_euclid(period));
+                }
+                phase += phase_step;
+            }
+        }
+        best
+    };
+    let (low, high) = near.map_or((60.0, 180.0), |bpm| (bpm - 2.0, bpm + 2.0));
+    let coarse = search(&mut (0..=((high - low) / 0.05) as usize).map(|i| low + i as f64 * 0.05), 0.005, None);
+    let fine = search(&mut (0..=40).map(|i| coarse.1 - 0.1 + i as f64 * 0.005), 0.001, Some(coarse.2));
+    let (_, bpm, first) = if fine.0 > coarse.0 { fine } else { coarse };
+    // Energy averaged over a second (beats and the gaps between them
+    // together); the body is its upper quartile.
+    let smooth: Vec<f32> = (0..level.len())
+        .map(|i| {
+            let window = &level[i.saturating_sub(50)..(i + 50).min(level.len())];
+            (window.iter().map(|l| l.exp()).sum::<f32>() / window.len() as f32).ln()
+        })
+        .collect();
+    let mut sorted = smooth.clone();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let body = sorted[sorted.len() * 3 / 4];
+    // 12 dB in the natural log of energy: ln(10^(12/10)).
+    let full_until = smooth.iter().rposition(|l| *l > body - 2.763).map_or(length, |i| (i + 1) as f64 * ONSET_STEP_S);
+    Some(Beat { bpm: (bpm * 100.0).round() / 100.0, first: (first * 1000.0).round() / 1000.0, clarity: score(bpm, first) / mean as f64, full_until: (full_until * 10.0).round() / 10.0 })
+}
+
 // ---------- reading audio ----------
 
 /// 16-bit PCM WAV bytes as mono samples and their rate.
@@ -619,6 +719,30 @@ mod tests {
                 if t >= from && t < to { 0.3 * (TAU * 180.0 * t).sin() } else { 0.0 }
             })
             .collect()
+    }
+
+    #[test]
+    fn a_click_track_gives_back_its_tempo_and_first_beat() {
+        // 30 s of clicks at 112 BPM starting 0.25 s in, over a hiss, ending at 24 s.
+        let (bpm, first) = (112.0f64, 0.25f64);
+        let mut noise = Noise::new(7);
+        let mut samples: Vec<f32> = (0..30 * RATE as usize).map(|_| 0.01 * noise.next()).collect();
+        let mut t = first;
+        while t < 24.0 {
+            let start = (t * RATE as f64) as usize;
+            for i in 0..2400 {
+                samples[start + i] += 0.6 * (TAU * 60.0 * i as f32 / RATE as f32).sin() * (-(i as f32) / 600.0).exp();
+            }
+            t += 60.0 / bpm;
+        }
+        for hinted in [Some(112.0), None] {
+            let found = beat(&samples, RATE, hinted).unwrap();
+            assert!((found.bpm - bpm).abs() < 0.1, "tempo {} with hint {hinted:?}", found.bpm);
+            assert!((found.first - first).abs() < 0.02, "first beat {} with hint {hinted:?}", found.first);
+            assert!(found.clarity > 3.0, "clarity {}", found.clarity);
+            assert!((found.full_until - 24.0).abs() < 1.0, "the clicks stop at 24 s: {}", found.full_until);
+        }
+        assert!(beat(&samples[..RATE as usize], RATE, None).is_none(), "a second of sound has no tempo");
     }
 
     #[test]
