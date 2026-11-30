@@ -52,7 +52,10 @@ button { font: inherit; }
 #wrap { position: relative; display: flex; justify-content: center; align-items: center; width: 100%; max-width: 1200px; flex: 1; }
 /* --sx/--sy scale the stage overlays with the stage itself: horizontal sizes
    follow the width, vertical offsets follow the height. */
-#stage-box { --sx: 1; --sy: 1; position: relative; flex: none; width: 340px; height: 604px; background: var(--stage-void); overflow: clip; border-radius: 6px; box-shadow: 0 16px 48px var(--shadow-deep); }
+/* --wx scales caption type with the frame's width: their size, like every
+   component's, is pixels in a 1080-wide drawing space (--sx follows the
+   shorter side and left landscape captions at 0.56x). */
+#stage-box { --sx: 1; --sy: 1; --wx: 1; position: relative; flex: none; width: 340px; height: 604px; background: var(--stage-void); overflow: clip; border-radius: 6px; box-shadow: 0 16px 48px var(--shadow-deep); }
 #stage { position: absolute; inset: 0; overflow: clip; }
 #zoomer { position: absolute; inset: 0; transform-origin: 50% 50%; }
 
@@ -85,7 +88,7 @@ button { font: inherit; }
   z-index: 20;
 }
 #kinetic span {
-  font-size: calc(var(--kin-size, 1.88rem) * var(--sx));
+  font-size: calc(var(--kin-size, 1.88rem) * var(--wx));
   font-family: var(--font-display);
   font-weight: 900;
   line-height: 1.15;
@@ -101,7 +104,7 @@ button { font: inherit; }
   padding: 0 calc(2px * var(--sx));
   margin-inline: calc(4px * var(--sx));
 }
-#kinetic.long span { font-size: calc(var(--kin-long-size, 1.42rem) * var(--sx)); -webkit-text-stroke: calc(3.5px * var(--sx)) var(--vid-stroke); }
+#kinetic.long span { font-size: calc(var(--kin-long-size, 1.42rem) * var(--wx)); -webkit-text-stroke: calc(3.5px * var(--sx)) var(--vid-stroke); }
 #kinetic.long span.now { transform: scale(1.1) translateY(-2px); }
 #kinetic span.kw-speaker {
   font-size: calc(0.8rem * var(--sx));
@@ -162,7 +165,7 @@ html.js #chapter:not(.show) { opacity: 0; }
 /* Subtitle bar / captions strip */
 #subbar { position: absolute; left: calc(16px * var(--sx)); right: calc(16px * var(--sx)); bottom: calc(10px * var(--sy)); top: auto; text-align: center; opacity: 0; pointer-events: none; z-index: 15; transition: opacity var(--dur-short) var(--ease-in-out); }
 #subbar.show { opacity: 1; }
-#subbar .sb-plate { display: inline-block; max-width: 100%; background: var(--vid-plate); border: 1px solid var(--vid-plate-border); border-radius: calc(6px * var(--sx)); padding: calc(4px * var(--sx)) calc(16px * var(--sx)); font-size: calc(var(--sb-size, 15.2px) * var(--sx)); font-weight: 600; color: var(--vid-ink-2); text-shadow: 0 2px 8px var(--shadow-vid); }
+#subbar .sb-plate { display: inline-block; max-width: 100%; background: var(--vid-plate); border: 1px solid var(--vid-plate-border); border-radius: calc(6px * var(--sx)); padding: calc(4px * var(--sx)) calc(16px * var(--sx)); font-size: calc(var(--sb-size, 15.2px) * var(--wx)); font-weight: 600; color: var(--vid-ink-2); text-shadow: 0 2px 8px var(--shadow-vid); }
 #subbar.bar-style .sb-plate { border-radius: calc(3px * var(--sx)); text-align: left; }
 
 /* Click to play overlay: TRANSPARENT - zero dark scrim covering video */
@@ -272,6 +275,7 @@ function fit() {
   stageBox.style.height = Math.round(h) + 'px';
   const scale = swOverlayScale(w, h, 340, 604);
   stageBox.style.setProperty('--sx', scale.sx.toFixed(4));
+  stageBox.style.setProperty('--wx', (w / 340).toFixed(4));
   stageBox.style.setProperty('--sy', scale.sy.toFixed(4));
   $('#bar').style.width = Math.round(Math.max(w, 320)) + 'px';
   $('#hint').style.width = Math.round(Math.max(w, 320)) + 'px';

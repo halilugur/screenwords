@@ -88,7 +88,7 @@ const TEMPLATES: &[Template] = &[
         scene: "4-10 s per scene; a new look every chapter",
         music: "calm",
         music_gain: -12.0,
-        caption_size: 44,
+        caption_size: 32,
         caption_y: 0.88,
         beats: &[
             Beat { id: "hook", repeats: false, rule: "a cold open: the most striking moment of the story in 20-40 s, before any title", visual: "real", enter: "open on a moving image, no fade-in" },

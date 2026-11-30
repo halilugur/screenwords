@@ -665,6 +665,12 @@ mod tests {
             assert!(page.contains("const kinOn ="), "the {name} draws captions without a caption component");
         }
         assert!(player.contains("sp.position.y * 100"), "the captions strip ignores position");
+        // In a landscape frame the caption type follows the width like every
+        // other size (it followed the shorter side: 0.56x, unreadable).
+        for (page, name, base) in [(player, "player", "w / 340"), (editor, "editor", "frameW / 280")] {
+            assert!(page.contains(&format!("setProperty('--wx', ({base})")), "the {name} sets no width scale");
+            assert!(page.contains("var(--kin-size") && page.contains("* var(--wx))"), "the {name} sizes captions by the shorter side");
+        }
         assert!(player.contains("var(--sb-size, 15.2px)"), "the captions strip ignores size");
     }
 

@@ -101,7 +101,7 @@ p { margin: 0; text-wrap: pretty; }
 .stage-viewport { flex: 1; display: flex; justify-content: center; align-items: center; padding: var(--space-md); overflow: hidden; position: relative; }
 /* --sx/--sy scale the stage overlays with the stage: horizontal sizes follow
    the width, vertical offsets follow the height. */
-.stage-frame { --sx: 1; --sy: 1; position: relative; width: 280px; height: 498px; border: 1px solid var(--rule-2); background: var(--paper-2); overflow: clip; }
+.stage-frame { --sx: 1; --sy: 1; --wx: 1; position: relative; width: 280px; height: 498px; border: 1px solid var(--rule-2); background: var(--paper-2); overflow: clip; }
 .stage-canvas-layer { position: absolute; inset: 0; }
 #stage-canvas { width: 100%; height: 100%; display: block; }
 #editor-zoomer { position: absolute; inset: 0; transform-origin: 50% 50%; }
@@ -135,7 +135,7 @@ p { margin: 0; text-wrap: pretty; }
 #editor-kinetic span {
   font-family: var(--font-display);
   font-weight: 900;
-  font-size: calc(var(--kin-size, 24.77px) * var(--sx));
+  font-size: calc(var(--kin-size, 24.77px) * var(--wx));
   line-height: 1.15;
   letter-spacing: -0.01em;
   text-transform: uppercase;
@@ -1384,6 +1384,7 @@ function fitStage() {
   const scale = swOverlayScale(frameW, frameH, 280, 498);
   stageBox.style.setProperty('--sx', scale.sx.toFixed(4));
   stageBox.style.setProperty('--sy', scale.sy.toFixed(4));
+  stageBox.style.setProperty('--wx', (frameW / 280).toFixed(4));
   resizeStageCanvas();
 }
 
