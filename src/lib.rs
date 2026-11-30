@@ -39,6 +39,7 @@ pub mod render;
 pub mod server;
 pub mod swanim;
 pub mod tasks;
+pub mod templates;
 pub mod theme;
 pub mod tts;
 pub mod ui;
