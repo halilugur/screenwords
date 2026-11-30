@@ -373,6 +373,57 @@ pub fn sound(kind: &str, seed: u32) -> Option<Vec<f32>> {
     Some(out)
 }
 
+// ---------- how a voice reads ----------
+
+/// How long a recording speaks: from its first sound to its last, the
+/// silence before and after left out.
+pub fn speaking_seconds(samples: &[f32], rate: u32) -> f64 {
+    let hop = (rate as usize / 100).max(1);
+    let loud: Vec<f32> = samples.chunks(hop).map(|c| (c.iter().map(|s| s * s).sum::<f32>() / c.len() as f32).sqrt()).collect();
+    // 42 dB under the loudest 10 ms counts as silence.
+    let floor = loud.iter().cloned().fold(0.0, f32::max) * 0.008;
+    match (loud.iter().position(|l| *l > floor), loud.iter().rposition(|l| *l > floor)) {
+        (Some(first), Some(last)) => (last + 1 - first) as f64 * hop as f64 / rate as f64,
+        _ => 0.0,
+    }
+}
+
+/// How much a voice's pitch moves, in semitones (the spread of its voiced
+/// 40 ms windows around their median): a flat reading is near 2, a lively
+/// one above 3. Measured at 12 kHz, between 70 and 350 Hz.
+pub fn pitch_spread(samples: &[f32], rate: u32) -> f64 {
+    const AT: usize = 12_000;
+    let step = (rate as usize / AT).max(1);
+    let voice: Vec<f32> = samples.chunks(step).map(|c| c.iter().sum::<f32>() / c.len() as f32).collect();
+    let rate = rate as usize / step;
+    let peak = voice.iter().fold(0.0f32, |m, s| m.max(s.abs())).max(1e-9);
+    let (window, hop, shortest, longest) = (rate / 25, rate / 100, rate / 350, rate / 70);
+    let mut semitones: Vec<f64> = Vec::new();
+    for frame in voice.windows(window).step_by(hop.max(1)) {
+        let mean = frame.iter().sum::<f32>() / window as f32;
+        let x: Vec<f32> = frame.iter().map(|s| (s - mean) / peak).collect();
+        let power: f32 = x.iter().map(|s| s * s).sum();
+        if (power / window as f32).sqrt() < 0.03 {
+            continue;
+        }
+        let (lag, strength) = (shortest..longest.min(window - 1))
+            .map(|lag| (lag, x[lag..].iter().zip(&x).map(|(a, b)| a * b).sum::<f32>() / power))
+            .fold((0, 0.0f32), |best, now| if now.1 > best.1 { now } else { best });
+        if strength > 0.35 {
+            semitones.push(12.0 * (rate as f64 / lag as f64).log2());
+        }
+    }
+    if semitones.len() < 10 {
+        return 0.0;
+    }
+    let mut sorted = semitones.clone();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let median = sorted[sorted.len() / 2];
+    let near: Vec<f64> = semitones.into_iter().filter(|s| (s - median).abs() < 7.0).collect();
+    let mean = near.iter().sum::<f64>() / near.len() as f64;
+    (near.iter().map(|s| (s - mean).powi(2)).sum::<f64>() / near.len() as f64).sqrt()
+}
+
 // ---------- the beat of a recording ----------
 
 /// A recording's beat grid.
@@ -719,6 +770,30 @@ mod tests {
                 if t >= from && t < to { 0.3 * (TAU * 180.0 * t).sin() } else { 0.0 }
             })
             .collect()
+    }
+
+    #[test]
+    fn a_voice_that_moves_measures_wider_than_a_flat_one() {
+        // Two seconds of a 150 Hz buzz between half-second silences: held
+        // flat, and gliding an octave around it.
+        let voice = |glide: f32| -> Vec<f32> {
+            let mut phase = 0.0f32;
+            (0..3 * RATE as usize)
+                .map(|i| {
+                    let t = i as f32 / RATE as f32;
+                    if !(0.5..2.5).contains(&t) {
+                        return 0.0;
+                    }
+                    phase += TAU * 150.0 * 2f32.powf(glide * (t - 1.5)) / RATE as f32;
+                    0.4 * phase.sin() + 0.2 * (2.0 * phase).sin()
+                })
+                .collect()
+        };
+        let (flat, lively) = (pitch_spread(&voice(0.0), RATE), pitch_spread(&voice(0.5), RATE));
+        assert!(flat < 0.3, "a held note barely moves: {flat}");
+        assert!((2.5..4.5).contains(&lively), "an octave glide spreads about 3.5 semitones: {lively}");
+        assert!((speaking_seconds(&voice(0.0), RATE) - 2.0).abs() < 0.05);
+        assert_eq!(pitch_spread(&vec![0.0; RATE as usize], RATE), 0.0);
     }
 
     #[test]

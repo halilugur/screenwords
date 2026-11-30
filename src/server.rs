@@ -1701,6 +1701,11 @@ pub(crate) fn temp_path(stem: &str, ext: &str) -> std::path::PathBuf {
 
 /// Any audio file as 16-bit PCM WAV bytes at 48 kHz mono (converted by
 /// ffmpeg unless it already is 16-bit PCM WAV).
+/// Any audio file as mono samples and their rate.
+pub fn audio_samples(path: &std::path::Path) -> Result<(Vec<f32>, u32), String> {
+    crate::audio::decode_wav(&audio_file_as_wav(path)?).ok_or_else(|| format!("{} did not convert to 16-bit PCM WAV", path.display()))
+}
+
 fn audio_file_as_wav(path: &std::path::Path) -> Result<Vec<u8>, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     if crate::audio::decode_wav(&bytes).is_some() {

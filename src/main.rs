@@ -49,11 +49,16 @@ Usage:
       list_chapters with the YouTube description and issues.
   screenwords srt <project> [--format srt|vtt] [--max-chars N] [--out FILE]
       export_subtitles of the edited transcript.
-  screenwords check-voice <audio> (--text T | --text-file F) [--language tr]
+  screenwords check-voice <audio>... (--text T | --text-file F) [--language tr]
                  [--model base] [--say-as FILE.json]
       Hear a recording with Whisper and compare it to the text it reads:
-      prints JSON {coverage, differenceCount, differences [{index, written,
-      said?, heard, agreement, distance}]}, the words heard otherwise than written.
+      prints JSON {seconds, wordsPerSecond, pitchSpread (semitones: flat near
+      2, lively above 3), coverage, largeDifferences, differenceCount,
+      differences [{index, written, said?, heard, agreement, distance}]}, the
+      words heard otherwise than written. Several recordings of the same text
+      print {best, takes}: the take with the fewest large differences (more
+      than two letters, digits aside), then a natural pace (1.9-2.9 words a
+      second), then the liveliest pitch.
       --say-as holds {written: reading} for words read otherwise on purpose.
   screenwords mcp
       The stdio MCP proxy (the screenwords-mcp helper's role). Env:
@@ -117,8 +122,18 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
 
 // --- check-voice ------------------------------------------------------------------------
 
+/// A take is unusable past a difference this large: a missing, extra or
+/// plainly different word. Smaller ones are mostly the recogniser's.
+const LARGE_DIFFERENCE: usize = 2;
+
+/// The pace a narration should read at, in words a second.
+const NATURAL_PACE: std::ops::RangeInclusive<f64> = 1.9..=2.9;
+
 fn cmd_check_voice(args: &[String]) -> Result<ExitCode, String> {
-    let audio = args.first().filter(|a| !a.starts_with("--")).ok_or("check-voice needs an audio file")?;
+    let takes: Vec<&String> = args.iter().take_while(|a| !a.starts_with("--")).collect();
+    if takes.is_empty() {
+        return Err("check-voice needs an audio file".into());
+    }
     let opt = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     let text = match (opt("--text"), opt("--text-file")) {
         (Some(t), _) => t,
@@ -134,26 +149,50 @@ fn cmd_check_voice(args: &[String]) -> Result<ExitCode, String> {
     };
     let language = opt("--language").unwrap_or_else(|| "tr".into());
     let model = opt("--model").unwrap_or_else(|| "base".into());
-    let heard = screenwords::align::run_whisper(Path::new(audio), &language, &model)?;
     let script: Vec<String> = text.split_whitespace().map(str::to_string).collect();
-    let (_, stats, differences) = screenwords::align::check(&script, &say_as, &heard);
+    // (large differences, off the natural pace, -pitch spread): smallest is best.
+    let mut ranked: Vec<((usize, bool, f64), Value)> = Vec::new();
+    for audio in &takes {
+        let heard = screenwords::align::run_whisper(Path::new(audio), &language, &model)?;
+        let (_, stats, differences) = screenwords::align::check(&script, &say_as, &heard);
+        let (samples, rate) = screenwords::server::audio_samples(Path::new(audio))?;
+        let seconds = screenwords::audio::speaking_seconds(&samples, rate);
+        let pace = script.len() as f64 / seconds.max(0.1);
+        let spread = screenwords::audio::pitch_spread(&samples, rate);
+        let digits = |d: &screenwords::align::Difference| d.written.chars().chain(d.heard.chars()).any(|c| c.is_ascii_digit());
+        let large = differences.iter().filter(|d| d.distance > LARGE_DIFFERENCE && !digits(d)).count();
+        let mut r = Value::obj();
+        r.set("file", Value::str(audio));
+        r.set("words", Value::Int(script.len() as i64));
+        r.set("seconds", Value::from_f64((seconds * 10.0).round() / 10.0));
+        r.set("wordsPerSecond", Value::from_f64((pace * 100.0).round() / 100.0));
+        r.set("pitchSpread", Value::from_f64((spread * 100.0).round() / 100.0));
+        r.set("coverage", Value::from_f64((stats.coverage * 1000.0).round() / 1000.0));
+        r.set("largeDifferences", Value::Int(large as i64));
+        r.set("differenceCount", Value::Int(differences.len() as i64));
+        r.set(
+            "differences",
+            Value::Array(
+                differences
+                    .iter()
+                    .map(|d| {
+                        let mut o = screenwords::align::difference_json(d);
+                        o.set("index", Value::Int(d.index as i64));
+                        o
+                    })
+                    .collect(),
+            ),
+        );
+        ranked.push(((large, !NATURAL_PACE.contains(&pace), -spread), r));
+    }
+    if ranked.len() == 1 {
+        println!("{}", ranked[0].1.to_string_pretty(false));
+        return Ok(ExitCode::SUCCESS);
+    }
+    let best = ranked.iter().min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)).expect("at least one take");
     let mut r = Value::obj();
-    r.set("words", Value::Int(script.len() as i64));
-    r.set("coverage", Value::from_f64((stats.coverage * 1000.0).round() / 1000.0));
-    r.set("differenceCount", Value::Int(differences.len() as i64));
-    r.set(
-        "differences",
-        Value::Array(
-            differences
-                .iter()
-                .map(|d| {
-                    let mut o = screenwords::align::difference_json(d);
-                    o.set("index", Value::Int(d.index as i64));
-                    o
-                })
-                .collect(),
-        ),
-    );
+    r.set("best", best.1.get("file").cloned().unwrap_or(Value::Null));
+    r.set("takes", Value::Array(ranked.iter().map(|(_, take)| take.clone()).collect()));
     println!("{}", r.to_string_pretty(false));
     Ok(ExitCode::SUCCESS)
 }
