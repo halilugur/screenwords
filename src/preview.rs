@@ -247,6 +247,11 @@ pub fn sparse_notes(frames: &[Value]) -> Vec<String> {
             if detail >= SPARSE_DETAIL {
                 return None;
             }
+            // A transition covers the frame on purpose for a moment.
+            let rows = f.get("components").and_then(Value::as_array).map(|a| a.to_vec()).unwrap_or_default();
+            if rows.iter().map(seen_of).any(|s| crate::catalog::category_of(&s.component_id) == Some("transition")) {
+                return None;
+            }
             let t = f.get("time").and_then(Value::as_f64).unwrap_or(0.0);
             let on: Vec<String> = f
                 .get("components")
@@ -607,9 +612,10 @@ mod tests {
                 {"id": "c", "componentId": "kineticWords", "box": {"x": 0.2, "y": 0.78, "w": 0.6, "h": 0.03}, "cover": 0.02}]}"#).unwrap(),
             Value::parse(r#"{"time": 2.0, "detail": 0.91, "components": []}"#).unwrap(),
             Value::parse(r#"{"time": 4.0, "components": []}"#).unwrap(),
+            Value::parse(r#"{"time": 4.6, "detail": 0.02, "components": [{"id": "t", "componentId": "transitionPush", "box": null, "cover": 0}]}"#).unwrap(),
         ];
         let notes = sparse_notes(&frames);
-        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert_eq!(notes.len(), 1, "a transition's covered moment is not a bare frame: {notes:?}");
         assert!(notes[0].contains("23.1s") && notes[0].contains("8%") && notes[0].contains("kineticType"), "{}", notes[0]);
         assert!(!notes[0].contains("kineticWords"), "captions are not the frame's content: {}", notes[0]);
     }
