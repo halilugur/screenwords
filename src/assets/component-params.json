@@ -261,7 +261,7 @@
 "heatmapCalendar": {"keys":["color","accentColor"]},
 "heatmapGrid": {"keys":["color","accentColor","width","height"]},
 "heroBanner": {"keys":["text","title","subtitle","label","items","color","accentColor","size","list","rows"]},
-"heroTitle": {"keys":["text","title","subtitle","color","accentColor","size","accent2Color","at","atSeconds","backgroundColor","depth","font","kicker","lang","maxWidth","sheen","upper","weight"],"defaults":{"depth":14},"draws":"Frame-wide headline: letters rise on springs, extruded depth, one sheen; kicker and subtitle"},
+"heroTitle": {"keys":["text","title","subtitle","color","accentColor","size","accent2Color","at","atSeconds","backgroundColor","depth","font","kicker","lang","maxWidth","sheen","subtitleColor","upper","weight"],"defaults":{"depth":14},"draws":"Frame-wide headline: letters rise on springs, extruded depth, one sheen; kicker and subtitle"},
 "hexGrid": {"keys":["color","accentColor","radius"]},
 "hexRing": {"keys":["color","accentColor","radius"]},
 "hexTunnelBackground": {"keys":["text","title","color","accentColor","background","size","baseColor"],"draws":"Nested hex tunnel"},

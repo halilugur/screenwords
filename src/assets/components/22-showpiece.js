@@ -206,6 +206,7 @@ function spHeroTitle(ctx, W, H, time, c, p, GA, opts, u) {
         ctx.fillStyle = spMix(th.accent, '#000000', 0.25 + 0.5 * f, 1);
         ctx.fillText(ch, cx + depth * f * 0.35, y + dy + depth * f);
       }
+      ctx.shadowColor = 'rgba(0,0,0,0.45)'; ctx.shadowBlur = 24 * u; ctx.shadowOffsetY = 6 * u;
       ctx.fillStyle = grad;
       ctx.fillText(ch, cx, y + dy);
       ctx.restore();
@@ -222,7 +223,8 @@ function spHeroTitle(ctx, W, H, time, c, p, GA, opts, u) {
       spSetFont(ctx, kp, 800, family);
       if ('letterSpacing' in ctx) ctx.letterSpacing = Math.round(kp * 0.18) + 'px';
       const kw = ctx.measureText(label).width + kp * 1.6;
-      const ky = top - px * 0.5 - kp * 1.6;
+      /* clear of the capitals' accents (İ's dot, Ç's cedilla rise high) */
+      const ky = top - px * 0.66 - kp * 1.5;
       ctx.save();
       ecAlpha(ctx, GA, ecClamp(k, 0, 1));
       ctx.translate(pos.x, ky + (1 - k) * 20 * u);
@@ -242,7 +244,8 @@ function spHeroTitle(ctx, W, H, time, c, p, GA, opts, u) {
       const spx = spFit(ctx, p.subtitle, maxW, sp, 600, family);
       ctx.save();
       ecAlpha(ctx, GA, ecClamp(k, 0, 1));
-      ecText(ctx, p.subtitle, pos.x, bottom + spx * 1.1 + (1 - k) * 24 * u, spx, th.accent2, 'center', 600, family);
+      ctx.shadowColor = 'rgba(0,0,0,0.7)'; ctx.shadowBlur = 16 * u;
+      ecText(ctx, p.subtitle, pos.x, bottom + spx * 1.1 + (1 - k) * 24 * u, spx, ecS(p.subtitleColor, th.ink), 'center', 650, family);
       ctx.restore();
     }
   }
@@ -297,6 +300,7 @@ function spKineticType(ctx, W, H, time, c, p, GA, opts, u) {
         ctx.translate(x + ww / 2, lineY + (1 - s) * it.px * 0.45);
         const sc = 0.86 + 0.14 * s;
         ctx.scale(sc, sc);
+        ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 20 * u; ctx.shadowOffsetY = 4 * u;
         ctx.fillStyle = color; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText(w, 0, 0);
         ctx.restore();
