@@ -181,8 +181,9 @@ fn tool_properties(name: &str) -> &'static str {
         "set_theme" => r#"{"preset": {"type": "string", "enum": ["midnight", "editorial", "meadow", "noir", "candy", "sunset", "glacier"]}, "paper": {"type": "string"}, "ink": {"type": "string"}, "accent": {"type": "string"}, "accent2": {"type": "string"}, "accentInk": {"type": "string"}, "look": {"description": "the film's finish over every frame: a preset (film | golden | monochrome | silent | storybook | paper | ink | vhs | glossy | scope), none, or an object merged onto the current look (preset? as its base; null removes a key): tone {lift, knee, contrast, split}, grade {exposure, contrast, saturation, warmth}, bloom {threshold, intensity, radius, halation}, lens {chromatic, distortion, vignette}, grain {amount, size, hold, chroma}, texture {kind: paper | scanlines | halftone, amount}, shutter {angle, samples}, weave, hold, matte", "anyOf": [{"type": "string"}, {"type": "object"}]}}"#,
         "synthesize_speech" => r#"{"lang": {"type": "string", "description": "e.g. tr, en"}, "text": {"type": "string", "description": "instead of the transcript"}, "voice": {"type": "string"}, "voices": {"type": "object", "description": "{speakerId: voice}"}, "seed": {"type": "number"}, "rate": {"type": "number", "description": "0.6 (slow) to 1.5 (brisk); 1 = calm narration"}, "bed": {"type": "string", "enum": ["calm", "wonder", "drive"], "description": "music under the speech"}}"#,
         "find_background" => r#"{"query": {"type": "string"}, "url": {"type": "string"}, "file": {"type": "string"}, "provider": {"type": "string", "enum": ["unsplash", "pexels"]}, "motion": {"type": "string"}, "atmosphere": {"type": "string"}, "grade": {"type": "string"}, "start": {"type": "number"}, "duration": {"type": "number"}}"#,
-        "preview_frames" => r#"{"times": {"type": "array", "items": {"type": "number"}, "description": "seconds on the timeline; omit to look once inside every distinct stretch of the film (at most 12)"}, "scale": {"type": "number", "description": "0.1-1 of the frame size; chosen to fit the sheet when omitted"}, "format": {"type": "string", "enum": ["9:16", "16:9", "1:1", "4:5"], "description": "look at the film in another frame shape (its formats overrides applied)"}}"#,
+        "preview_frames" => r#"{"times": {"type": "array", "items": {"type": "number"}, "description": "seconds on the timeline; omit to look once inside every distinct stretch of the film (at most 12)"}, "scale": {"type": "number", "description": "0.1-1 of the frame size; chosen to fit the sheet when omitted"}, "format": {"type": "string", "enum": ["9:16", "16:9", "1:1", "4:5"], "description": "look at the film in another frame shape (its formats overrides applied)"}, "elements": {"type": "boolean", "description": "also list what each HTML scene shows, piece by piece: elements [{what, x, y, w, h}] in the scene's 1080-wide pixels, to compare edges and gaps as numbers"}, "name": {"type": "string", "description": "names this look's sheet and frames (<name>-sheet.png; default frame); a look under another name is kept, so two rounds can be compared"}}"#,
         "import_image" => r#"{"page": {"type": "string", "description": "an http(s) page to screenshot"}, "url": {"type": "string", "description": "an image URL"}, "file": {"type": "string", "description": "a local image path"}, "name": {"type": "string", "description": "the file name to keep it under"}, "width": {"type": "number", "description": "page: viewport width, CSS px (default 1280)"}, "height": {"type": "number", "description": "page: viewport height (default 800)"}, "scale": {"type": "number", "description": "page: device pixels per CSS px, 1-3 (default 2)"}, "wait": {"type": "number", "description": "page: ms to wait after load (default 1200)"}, "full": {"type": "boolean", "description": "page: the whole page, not the first screen"}}"#,
+        "set_scenes" => r#"{"scenes": {"type": "array", "description": "in order", "items": {"type": "object", "properties": {"name": {"type": "string", "description": "the scene's slug (htmlOverlay_<name>)"}, "at": {"type": "string", "description": "the word id the scene starts on; the first scene may leave it out and start at 0"}, "html": {"type": "string"}, "css": {"type": "string", "description": "this scene's own CSS"}, "lead": {"type": "number", "description": "seconds this scene opens before its cut, over the scene before it (an iris, a push)"}, "z": {"type": "number", "description": "zIndex, to sit above the scene it opens over"}}, "required": ["name", "html"]}}, "css": {"type": "string", "description": "CSS every scene shares (a type scale, entrance classes)"}}"#,
         "undo" => r#"{"expectLabel": {"type": "string"}}"#,
         "import_audio" => r#"{"file": {"type": "string", "description": "a local audio file (wav, m4a, mp3, flac, aiff…)"}, "role": {"type": "string", "enum": ["voice", "music", "sfx"], "description": "default voice"}, "start": {"type": "number", "description": "seconds on the timeline (default 0)"}, "gainDB": {"type": "number"}, "name": {"type": "string"}, "align": {"type": "boolean", "description": "voice: time the transcript's words to it (default true)"}, "replace": {"type": "boolean", "description": "voice: take the place of the narration already in the film (default true; false keeps both)"}, "language": {"type": "string"}, "model": {"type": "string", "description": "Whisper model for align (default base)"}, "sayAs": {"type": "object", "description": "voice: {written: reading} for words it was told to say otherwise (align_transcript)"}, "bpm": {"type": "number", "description": "music: its tempo, when known (generated at a set BPM), so snap_cuts_to_beats can use it"}, "firstBeat": {"type": "number", "description": "music: seconds into the file of the first beat (default 0)"}}"#,
         "import_video" => r#"{"file": {"type": "string", "description": "a local video file (mp4, mov, webm…)"}, "name": {"type": "string"}, "fps": {"type": "number", "description": "frames kept per second (default 24)"}, "width": {"type": "number", "description": "frame width in px (default 1080)"}, "start": {"type": "number", "description": "seconds into the file (default 0)"}, "duration": {"type": "number", "description": "seconds to keep (default: to the end, at most 20)"}}"#,
@@ -206,6 +207,7 @@ const TOOLS: &[ToolSpec] = &[
     ToolSpec { name: "get_history", description: "Undo / redo steps newest first: label, by, revision." },
     ToolSpec { name: "apply_edits", description: "Several edit tools as ONE atomic undo step; edits [{tool, arguments}] (<= 200), label?, ifRevision?. Tools include add_component / update_component / remove_component, add_music {mood} / add_sound {kind, start} (generated sound, mixed into the film's one track with the narration) and set_project_settings {name?, width?, height?, fps?, chapterTitles? (false: no chapter title over the picture, for films with their own chapter cards), cast? {name: character | null}} — the cast is the project's characters (see list_components howTo)." },
     ToolSpec { name: "author_transcript", description: "From-zero authoring: create the transcript from plain text (or turns [{speaker, text, gap?}] for a conversation; a negative gap overlaps the previous turn) with TTS-like timing (the stand-in for the TTS job)." },
+    ToolSpec { name: "set_scenes", description: "The film's HTML scenes in one step, replacing the HTML scenes it has: scenes [{name, at (word id), html, css?, lead?, z?}] in order and css? they all share. Each scene starts 0.12 s before its word (the first at 0) and runs to the next one's start, the last to the end of the film; lead opens a scene that many seconds earlier, over the scene before it. When the film has music with a known beat the cuts are put on it (a scene opening over another keeps its lead). Returns each scene's id, start and end in seconds. Call it again with the whole list after any change; sounds and captions stay." },
     ToolSpec { name: "set_theme", description: "Set the project's visual theme (document data, not engine defaults): preset? (midnight | editorial | meadow | noir | candy | sunset | glacier) and/or overrides paper/ink/accent/accent2/accentInk (hex) and bg.{style} color arrays, and look? — the film's finish laid over every frame of the picture (captions, titles and HTML scenes stay exact on top): a preset (film: photographed, not rendered | golden | monochrome | silent | storybook | paper | ink | vhs | glossy | scope: 2.39 bars for 16:9), none, or an object of overrides (see the look property). Keep each device subtle: none should be noticed on its own. Motion blur (shutter {angle: 180, samples: 8}) and gate weave are the film's choice, off in the presets: the shutter draws each moving frame samples times, only in renders and paused frames. hold 12 draws the picture on twos (paper, ink, stop motion). A palette preset keeps the look. Component colour params still win over the theme." },
     ToolSpec { name: "synthesize_speech", description: "On-device TTS (ONNX): speak the transcript (or text?) in lang, voice?, seed?, rate? (0.6 slow to 1.5 brisk; 1, the default, is calm narration for every voice — the text is spoken sentence by sentence with a breath after each, and captions are re-timed onto the voice; the result reports sentences, wordsPerMinute while speaking and pauseSeconds in total); writes a WAV asset into the bundle, places it on the Voice track and fits the project duration. English uses Phonon; Turkish uses Antalia-2 Mini (a male voice) when tts-models/antalia is staged, and Ahenk Cep (a female voice) when voice names one of its speaking styles (neutral, angry, calm, cheerful, empathetic, sad, surprised) or Antalia is not staged; a Supertonic voice overrides both; Supertonic 3 covers 31 languages with voices M1-M5 / F1-F5 (voices? {speakerId: voice} speaks a transcript authored with turns in one voice per speaker, levelled to one loudness; bed? calm | wonder | drive adds that music under the speech, as apply_edits add_music does): en ko ja ar bg cs da de el es et fi fr hi hr hu id it lt lv nl pl pt ro ru sk sl sv tr uk vi (anything else falls back to <na>)." },
     ToolSpec { name: "find_background", description: "Place a real photo behind the story as a full-frame, moving background. Providers: unsplash (Unsplash License, commercial use, no attribution required) or pexels; a query is searched with UNSPLASH_ACCESS_KEY / PEXELS_API_KEY in the environment. Or pass url (an image URL) or file (a local image path). The image is embedded as a data URI and animated: motion kenburns | zoomin | zoomout | panleft | panright | drift | parallax | ripple | pulse, atmosphere sheen | rain | snow | dust | embers | bokeh | rays | fog | none, grade dark | warm | cool | violet | green | light | none. Motion and atmosphere are inferred from the query when omitted." },
@@ -214,7 +216,7 @@ const TOOLS: &[ToolSpec] = &[
     ToolSpec { name: "start_from_template", description: "Start an episode of a recurring format on a fresh project in one undo step: template (explainer-short | news-short | deep-dive) and sections [{beat, text, title?}] in the template's beat order (title names the beat's chapter) (hook … cta; mechanism / chapter may repeat), language?. Sets the frame, writes the narration section by section, a chapter per beat, captions and music for the template's energy, and returns the storyboard: each beat's firstWord..lastWord, times, rule, visual (concept | real | type | brand) and the cut into it. Without template: the templates and their beats." },
     ToolSpec { name: "open_project", description: "Switch the editor (and every tool) to another project bundle: path (a folder with project.json; a bare name is looked up next to the open project), create: true makes a blank one there (format 9:16 default, or 16:9). Without path: the projects next to the open one, the open one marked. The editor page follows on its own." },
     ToolSpec { name: "get_task", description: "A background task (render_video starts one): {taskId, waitSeconds? (≤ 60, wait for it to finish first)} returns status working | completed | failed, progress {done, total, percent}, elapsedSeconds, and result or error once done. Without taskId: every recent task." },
-    ToolSpec { name: "preview_frames", description: "LOOK at the film before rendering it: draws moments exactly as render_video would and returns sheet (one PNG with every moment side by side, each under its time — open it), frames [{time, path, detail, components [{id, componentId, box}]}], problems (a component runs off the frame or sits against its edge — unless its params say bleed: true — painted nothing, or threw; read from the pixels each component really painted) overlaps (two placed components covering each other) and sparse (frames that are mostly bare backdrop: detail, the share of the drawn frame with anything on it, below 22 % — add a picture made for the topic or a bigger visual). times? [seconds]; without it, one moment inside every distinct stretch of the film. A few seconds per call: check after every round of edits, fix, look again." },
+    ToolSpec { name: "preview_frames", description: "LOOK at the film before rendering it: draws moments exactly as render_video would and returns sheet (one PNG with every moment side by side, each under its time — open it), frames [{time, path, detail, components [{id, componentId, box}]}], problems (a component runs off the frame or sits against its edge — unless its params say bleed: true — painted nothing, or threw; read from the pixels each component really painted) overlaps (two placed components covering each other) and sparse (frames that are mostly bare backdrop: detail, the share of the drawn frame with anything on it, below 22 % — add a picture made for the topic or a bigger visual). times? [seconds]; without it, one moment inside every distinct stretch of the film. A few seconds per call: check after every round of edits, fix, look again. elements: true adds, for every HTML scene, the box of each piece it shows in the scene's own 1080-wide pixels (the units its CSS is written in): check an alignment or a gap by comparing numbers instead of reading the picture. name keeps this look's sheet apart from the next one." },
     ToolSpec { name: "import_image", description: "Bring a picture into the project: page (an http(s) URL — a screenshot of the real page, width? x height? CSS px at scale? 2, full? for the whole page), url (an image URL) or file (a local image). Saved under media/ in the project; returns src (e.g. media/home.png) for imageOverlay {src} or, in a code overlay, sw.image(ctx, params.image, x, y, w, h, {radius, fit, focus, zoom})." },
     ToolSpec { name: "import_audio", description: "Bring a recorded or generated sound into the film: file (any format ffmpeg reads; it is converted to 48 kHz mono WAV and embedded as a data URI), role voice | music | sfx (default voice), start? seconds, gainDB?, name?. A voice becomes the transcript's audio and, unless align is false, its words are timed to it (align_transcript); the film is lengthened to fit. Returns assetId, eventId, durationSeconds and the alignment. A new voice takes the place of the narration already in the film, whose embedded audio leaves the project (replace: false keeps both)." },
     ToolSpec { name: "import_video", description: "Bring footage into the film (an AI-generated clip, B-roll): file (any format ffmpeg reads), fps? (default 24), width? (default 1080), start? / duration? seconds (at most 20 s are kept). The clip is written as still frames under media/<name>/ and played frame by frame by the videoClip component (deterministic in renders, embedded on export). Returns frames (the src list), fps, durationSeconds, width, height, and the add_component call to place it." },
@@ -523,15 +525,12 @@ pub fn handle_mcp(server: &Arc<McpServer>, request: &Request) -> Response {
                 Err(e) => {
                     let mut r = Value::obj();
                     r.set("isError", Value::Bool(true));
-                    let mut err = Value::obj();
-                    err.set("error", Value::str(e.code()));
-                    err.set("message", Value::str(&e.message()));
                     r.set(
                         "content",
                         Value::Array(vec![{
                             let mut c = Value::obj();
                             c.set("type", Value::str("text"));
-                            c.set("text", Value::str(&err.to_string_pretty(false)));
+                            c.set("text", Value::str(&error_value(&e).to_string_pretty(false)));
                             c
                         }]),
                     );
@@ -541,6 +540,29 @@ pub fn handle_mcp(server: &Arc<McpServer>, request: &Request) -> Response {
         }
         other => Response::json(200, rpc_error(&id, -32601, &format!("unknown method {other}"))),
     }
+}
+
+/// A refused tool call as the caller reads it: `{error, message}`.
+fn error_value(e: &EditError) -> Value {
+    let mut err = Value::obj();
+    err.set("error", Value::str(e.code()));
+    err.set("message", Value::str(&e.message()));
+    err
+}
+
+/// One tool call on a bundle with no editor running (`screenwords call
+/// --project`): load, call, write back. A render waits for its MP4, since
+/// a background task would end with the process.
+pub fn call_on_bundle(bundle: &std::path::Path, tool: &str, args: &Value) -> Result<Value, Value> {
+    let refused = |message: String| error_value(&EditError::Validation { path: "project".into(), message });
+    let project = crate::project::load_bundle(bundle).map_err(refused)?;
+    let (server, _) = McpServer::new_shared(Arc::new(Mutex::new(Document::new(project))), Some(bundle.to_path_buf()));
+    let mut args = args.clone();
+    if tool == "render_video" {
+        args.set("wait", Value::Bool(true));
+    }
+    let mut doc = server.document.lock().unwrap();
+    call_tool(&server, &mut doc, tool, &args).map_err(|e| error_value(&e))
 }
 
 /// The document-local tool dispatch (single-edit tools route through
@@ -738,6 +760,33 @@ pub(crate) fn call_tool(server: &McpServer, doc: &mut Document, name: &str, args
                     Value::Array(result.removed_ids.iter().map(|id| Value::str(id)).collect()),
                 );
             }
+            if !result.warnings.is_empty() {
+                r.set("warnings", Value::Array(result.warnings.iter().map(|w| Value::str(w)).collect()));
+            }
+            Ok(r)
+        }
+        "set_scenes" => {
+            let result = doc.apply_edits(Some("set_scenes"), None, &[EditOp::new("set_scenes", args.clone())])?;
+            persist(server, doc);
+            let project = doc.project();
+            let scenes = project
+                .tracks()
+                .iter()
+                .flat_map(|t| t.components().to_vec())
+                .filter(|c| c.get("componentId").and_then(Value::as_str).unwrap_or("").starts_with("htmlOverlay_"))
+                .filter_map(|c| {
+                    let (start, end) = project.component_window(&c)?;
+                    let mut one = Value::obj();
+                    one.set("name", Value::str(&c.get("componentId")?.as_str()?["htmlOverlay_".len()..]));
+                    one.set("id", c.get("id")?.clone());
+                    one.set("start", Value::from_f64((start.seconds() * 100.0).round() / 100.0));
+                    one.set("end", Value::from_f64((end?.seconds() * 100.0).round() / 100.0));
+                    Some(one)
+                })
+                .collect();
+            let mut r = Value::obj();
+            r.set("revision", Value::Int(result.revision as i64));
+            r.set("scenes", Value::Array(scenes));
             if !result.warnings.is_empty() {
                 r.set("warnings", Value::Array(result.warnings.iter().map(|w| Value::str(w)).collect()));
             }
@@ -2309,6 +2358,28 @@ mod tests {
         let k = (cut - 0.1) / 0.5;
         assert!((k - k.round()).abs() < 1e-3, "the cut {cut} sits on the 120 BPM grid from 0.1 s");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn one_call_on_a_bundle_changes_it_on_disk_without_an_editor() {
+        let bundle = std::env::temp_dir().join(format!("sw-call-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&bundle);
+        create_bundle(&bundle, true).unwrap();
+        let text = Value::parse(r#"{"text":"Bir iki üç dört beş altı.","language":"tr"}"#).unwrap();
+        call_on_bundle(&bundle, "author_transcript", &text).unwrap();
+        let scenes = Value::parse(r#"{"scenes":[{"name":"a","html":"<b>a</b>"},{"name":"b","at":"w4","html":"<b>b</b>"}]}"#).unwrap();
+        let r = call_on_bundle(&bundle, "set_scenes", &scenes).unwrap();
+        let listed = r.get("scenes").and_then(Value::as_array).unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[1].get("name").and_then(Value::as_str), Some("b"));
+        assert_eq!(listed[0].get("end").and_then(Value::as_f64), listed[1].get("start").and_then(Value::as_f64), "the scenes meet");
+        // the next call starts from what the last one wrote
+        let saved = crate::project::load_bundle(&bundle).unwrap();
+        assert_eq!(saved.components().len(), 2);
+        assert_eq!(saved.revision, r.get("revision").and_then(Value::as_i64).unwrap() as u64);
+        let refused = call_on_bundle(&bundle, "set_scenes", &Value::obj()).unwrap_err();
+        assert_eq!(refused.get("error").and_then(Value::as_str), Some("validationFailed"));
+        let _ = std::fs::remove_dir_all(&bundle);
     }
 
     #[test]

@@ -424,11 +424,12 @@ fn apply_one(
                 "resolve_note" => resolve_note(root, &args)?,
                 "author_transcript" => author_transcript(root, &args)?,
                 "snap_cuts_to_beats" => snap_cuts_to_beats(root, fx, &args)?,
+                "set_scenes" => set_scenes(root, gen_id, fx, &args)?,
                 other => {
                     return Err(EditError::Unsupported {
                         path: "edits".into(),
                         message: format!(
-                            "'{other}' needs live media or the renderer; the document-local edit set is: add/update/remove_component, add_track, update_track, add/update/remove_audio, add_music, add_sound, insert_clip, update_clip, move_clip, remove_clip, trim_clip, set_clip_framing_keyframe, cut_range, set_project_settings, set_theme, correct_transcript, add/update/remove_chapter, rename_speaker, resolve_note, author_transcript"
+                            "'{other}' needs live media or the renderer; the document-local edit set is: add/update/remove_component, add_track, update_track, add/update/remove_audio, add_music, add_sound, insert_clip, update_clip, move_clip, remove_clip, trim_clip, set_clip_framing_keyframe, cut_range, set_project_settings, set_theme, correct_transcript, add/update/remove_chapter, rename_speaker, resolve_note, author_transcript, snap_cuts_to_beats, set_scenes"
                         ),
                     });
                 }
@@ -747,6 +748,84 @@ pub fn project_for_format(project: &Project, format: &str) -> Result<Project, St
 /// most 0.35), and the
 /// scenes that meet there move together. A transition across a cut moves
 /// with it. Cuts further than that from a beat stay where they are.
+/// A scene changes this long before the word it belongs to: the picture
+/// turns on the breath, not on the syllable.
+const CUT_BEFORE_WORD_S: f64 = 0.12;
+
+/// A scene that starts up to this long before the one under it ends opens
+/// over it (an iris, a push): the two moments are one cut.
+const MAX_LEAD_S: f64 = 1.0;
+
+/// set_scenes: the film's HTML scenes in order, replacing the ones there.
+/// Each starts just before its word and runs to the next one's start, the
+/// last to the end of the film; `lead` opens a scene that much earlier,
+/// over the one before it. Cuts go onto the beat when the music has one.
+fn set_scenes(root: &mut Value, gen_id: &mut IdGen, fx: &mut SideEffects, args: &Value) -> Result<(), EditError> {
+    let invalid = |path: String, message: &str| EditError::Validation { path, message: message.into() };
+    let scenes = args
+        .get("scenes")
+        .and_then(Value::as_array)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| invalid("scenes".into(), "required: [{name, at, html, css?, lead?, z?}]"))?;
+    let shared_css = args.get("css").and_then(Value::as_str).unwrap_or("");
+    for track in tracks_mut(root).iter_mut() {
+        if let Some(components) = track.get_mut("components").and_then(Value::as_array_mut) {
+            components.retain(|c| !c.get("componentId").and_then(Value::as_str).unwrap_or("").starts_with("htmlOverlay_"));
+        }
+    }
+    let project = Project::parse(&root.to_string()).map_err(|e| invalid("project".into(), &e.to_string()))?;
+    let film_end = crate::render::film_duration(&project);
+    let cut = |scene: &Value, lead: f64| {
+        let mut at = Value::obj();
+        match scene.get("at").and_then(Value::as_str) {
+            Some(word) => {
+                at.set("wordId", Value::str(word));
+                at.set("offset", Value::from_f64(-(CUT_BEFORE_WORD_S + lead)));
+            }
+            None => at.set("seconds", Value::Int(0)),
+        }
+        at
+    };
+    for (i, scene) in scenes.iter().enumerate() {
+        let field = |key: &str| scene.get(key).and_then(Value::as_str).ok_or_else(|| invalid(format!("scenes[{i}].{key}"), "required"));
+        if i > 0 && scene.get("at").is_none() {
+            return Err(invalid(format!("scenes[{i}].at"), "every scene after the first names the word it starts on"));
+        }
+        let mut params = Value::obj();
+        params.set("html", Value::str(field("html")?));
+        params.set("css", Value::str(&format!("{shared_css}{}", scene.get("css").and_then(Value::as_str).unwrap_or(""))));
+        let mut component = Value::obj();
+        component.set("componentId", Value::str(&format!("htmlOverlay_{}", field("name")?)));
+        component.set("start", cut(scene, scene.get("lead").and_then(Value::as_f64).unwrap_or(0.0)));
+        component.set("end", match scenes.get(i + 1) {
+            Some(next) => cut(next, 0.0),
+            None => {
+                let mut end = Value::obj();
+                end.set("seconds", Value::from_f64(film_end));
+                end
+            }
+        });
+        component.set("params", params);
+        if let Some(z) = scene.get("z") {
+            component.set("zIndex", z.clone());
+        }
+        add_component(root, gen_id, fx, &component).map_err(|e| match e {
+            EditError::Validation { path, message } => EditError::Validation { path: format!("scenes[{i}].{path}"), message },
+            EditError::NotFound { path, message } => EditError::NotFound { path: format!("scenes[{i}].{path}"), message },
+            other => other,
+        })?;
+    }
+    let has_music = tracks_mut(root).iter().any(|t| {
+        t.get("audioEvents").and_then(Value::as_array).map_or(false, |events| events.iter().any(|e| e.get("role").and_then(Value::as_str) == Some("music")))
+    });
+    if has_music {
+        if let Err(e) = snap_cuts_to_beats(root, fx, &Value::obj()) {
+            fx.warnings.push(format!("the cuts are not on the beat: {}", e.message()));
+        }
+    }
+    Ok(())
+}
+
 fn snap_cuts_to_beats(root: &mut Value, fx: &mut SideEffects, args: &Value) -> Result<(), EditError> {
     let project = Project::parse(&root.to_string()).map_err(|e| EditError::Validation { path: "project".into(), message: e.to_string() })?;
     // The grid: the first generated music bed's beats on the timeline.
@@ -786,17 +865,32 @@ fn snap_cuts_to_beats(root: &mut Value, fx: &mut SideEffects, args: &Value) -> R
     // a background) starts or ends, grouped by the moment they meet.
     let is_transition = |c: &Value| crate::catalog::category_of(c.get("componentId").and_then(Value::as_str).unwrap_or("")) == Some("transition");
     let film_end = crate::render::film_duration(&project);
+    let windows: Vec<(f64, Option<f64>)> = project
+        .tracks()
+        .iter()
+        .flat_map(|track| {
+            let on_scenes = track.role() == Some("scenes");
+            track.components().iter().filter(move |c| is_scene(on_scenes, c) && !is_transition(c))
+        })
+        .filter_map(|c| project.component_window(c))
+        .map(|(start, end)| (start.seconds(), end.map(|e| e.seconds())))
+        .collect();
+    // A scene that opens over the one before it belongs to that scene's end:
+    // the cut it leads into, so the overlap keeps its length.
+    let cut_of = |start: f64| {
+        windows
+            .iter()
+            .filter_map(|(s, e)| e.filter(|e| *s < start - 0.001 && *e > start + 0.001 && *e <= start + MAX_LEAD_S))
+            .fold(None, |first: Option<f64>, e| Some(first.map_or(e, |f| f.min(e))))
+            .unwrap_or(start)
+    };
     let mut moves: Vec<(f64, f64)> = Vec::new(); // (cut time, shift)
-    for track in project.tracks() {
-        let on_scenes = track.role() == Some("scenes");
-        for c in track.components().iter().filter(|c| is_scene(on_scenes, c) && !is_transition(c)) {
-            let Some((start, end)) = project.component_window(c) else { continue };
-            for t in [Some(start.seconds()), end.map(|e| e.seconds())].into_iter().flatten() {
-                if t <= 0.05 || t >= film_end - 0.05 || moves.iter().any(|(m, _)| (m - t).abs() < 0.001) {
-                    continue;
-                }
-                moves.push((t, nearest(t) - t));
+    for (start, end) in &windows {
+        for t in [Some(cut_of(*start)), *end].into_iter().flatten() {
+            if t <= 0.05 || t >= film_end - 0.05 || moves.iter().any(|(m, _)| (m - t).abs() < 0.001) {
+                continue;
             }
+            moves.push((t, nearest(t) - t));
         }
     }
     let (snapped, stayed): (Vec<(f64, f64)>, Vec<(f64, f64)>) = moves.into_iter().partition(|(_, d)| d.abs() <= max_shift);
@@ -812,7 +906,7 @@ fn snap_cuts_to_beats(root: &mut Value, fx: &mut SideEffects, args: &Value) -> R
                 let d = snapped.iter().find(|(m, _)| *m > s && e.map_or(false, |e| *m < e)).map(|(_, d)| *d);
                 (d, d)
             } else if is_scene(on_scenes, c) {
-                (shift_of(s), e.and_then(shift_of))
+                (shift_of(cut_of(s)), e.and_then(shift_of))
             } else {
                 (None, None)
             };
@@ -3292,6 +3386,45 @@ mod tests {
         assert_eq!(b.get("timing").and_then(|t| t.get("start")).and_then(|s| s.get("wordId")).and_then(Value::as_str), Some("w6"), "still anchored to its word");
         let (iris_after, _, _) = window(&d, "transitionIris");
         assert!(((iris_after - iris_s) - (b_start - cut_before)).abs() < 1e-6, "the transition moved with its cut");
+    }
+
+    #[test]
+    fn set_scenes_lays_the_film_out_and_a_lead_survives_the_beat() {
+        let mut d = Document::new(crate::server::blank_project("Scenes", true));
+        d.apply_edits(None, None, &[
+            EditOp::new("author_transcript", Value::parse(r#"{"text":"Bir iki üç dört beş altı yedi sekiz dokuz on on bir on iki on üç on dört on beş"}"#).unwrap()),
+            EditOp::new("add_music", Value::parse(r#"{"mood":"drive","seed":42}"#).unwrap()),
+            EditOp::new("add_component", Value::parse(r#"{"componentId":"htmlOverlay_old","start":{"seconds":0},"end":{"seconds":2},"params":{"html":"<b>old</b>"}}"#).unwrap()),
+        ]).unwrap();
+        let scenes = |lead: &str| EditOp::new("set_scenes", Value::parse(&format!(r#"{{"css":".s{{color:red}}","scenes":[
+            {{"name":"a","html":"<b>a</b>"}},
+            {{"name":"b","at":"w6","html":"<b>b</b>","css":"b{{top:0}}","lead":{lead},"z":5}},
+            {{"name":"c","at":"w12","html":"<b>c</b>"}}]}}"#)).unwrap());
+        let r = d.apply_edits(None, None, &[scenes("0.4")]).unwrap();
+        assert!(r.warnings.iter().any(|w| w.contains("land on the music's beat")), "{:?}", r.warnings);
+        let window = |d: &Document, id: &str| {
+            let p = d.project();
+            let c = p.components().into_iter().find(|c| c.get("componentId").and_then(Value::as_str) == Some(id)).unwrap().clone();
+            let (s, e) = p.component_window(&c).unwrap();
+            (s.seconds(), e.unwrap().seconds(), c)
+        };
+        assert!(d.project().components().iter().all(|c| c.get("componentId").and_then(Value::as_str) != Some("htmlOverlay_old")), "the scenes there were replaced");
+        let (a_start, a_end, _) = window(&d, "htmlOverlay_a");
+        let (b_start, b_end, b) = window(&d, "htmlOverlay_b");
+        let (c_start, c_end, _) = window(&d, "htmlOverlay_c");
+        let beat = crate::audio::beat_seconds("drive", 42).unwrap();
+        let on_beat = |t: f64| ((t / beat) - (t / beat).round()).abs() < 1e-3;
+        assert_eq!(a_start, 0.0);
+        assert!(on_beat(a_end) && on_beat(b_end), "cuts on the beat: {a_end} {b_end} / {beat}");
+        assert!((a_end - b_start - 0.4).abs() < 1e-3, "b opens 0.4 s over a, not a whole beat: {b_start}..{a_end}");
+        assert!((b_end - c_start).abs() < 1e-6 && (c_end - crate::render::film_duration(d.project())).abs() < 1e-3);
+        assert_eq!(b.get("zIndex").and_then(Value::as_i64), Some(5));
+        assert_eq!(b.get("params").and_then(|p| p.get("css")).and_then(Value::as_str), Some(".s{color:red}b{top:0}"));
+        // called again, it replaces its own scenes
+        d.apply_edits(None, None, &[scenes("0")]).unwrap();
+        assert_eq!(d.project().components().iter().filter(|c| c.get("componentId").and_then(Value::as_str).unwrap_or("").starts_with("htmlOverlay_")).count(), 3);
+        let err = d.apply_edits(None, None, &[EditOp::new("set_scenes", Value::parse(r#"{"scenes":[{"name":"a","html":"x"},{"name":"b","html":"y"}]}"#).unwrap())]).unwrap_err();
+        assert!(err.message().contains("names the word it starts on"), "{}", err.message());
     }
 
     #[test]

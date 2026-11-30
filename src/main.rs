@@ -59,8 +59,13 @@ Usage:
       The stdio MCP proxy (the screenwords-mcp helper's role). Env:
       SCREENWORDS_MCP_TOKEN (required), SCREENWORDS_MCP_PORT (default 47823),
       SCREENWORDS_MCP_URL.
-  screenwords call <tool> [json-arguments]
-      Call one MCP tool on the running app and print the JSON result.
+  screenwords call [--project DIR [--create] [--format=16:9]] <tool> [json | @file.json]
+      Call one MCP tool and print the JSON result: on the running app, or with
+      --project on a bundle no editor has open (loaded, changed, written back;
+      render_video waits for the MP4). --create makes a blank bundle when there
+      is none. A string value that reads @file:PATH in the arguments is replaced by
+      that file's text (relative to the arguments file, else to the current
+      folder), so a scene's HTML and CSS can live in files of their own.
   screenwords --help | --version
 ";
 
@@ -714,18 +719,76 @@ fn cmd_mcp() -> Result<ExitCode, String> {
     Ok(ExitCode::from(code as u8))
 }
 
+/// Replaces every string value `"@file:PATH"` by the text of that file.
+fn expand_files(value: &mut Value, base: &Path) -> Result<(), String> {
+    match value {
+        Value::Str(text) => {
+            if let Some(path) = text.strip_prefix("@file:") {
+                let path = base.join(path);
+                *text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                expand_files(item, base)?;
+            }
+        }
+        Value::Object(fields) => {
+            for (_, field) in fields {
+                expand_files(field, base)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 fn cmd_call(args: &[String]) -> Result<ExitCode, String> {
-    let Some(tool) = args.first() else {
+    let mut project = None;
+    let mut rest = Vec::new();
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "--project" => project = Some(PathBuf::from(words.next().ok_or("--project needs a bundle folder")?)),
+            "--create" | "--format=16:9" | "--format=9:16" => {}
+            _ => rest.push(word),
+        }
+    }
+    let Some(tool) = rest.first() else {
         return Err("call needs a tool name".into());
     };
-    let arguments = match args.get(1) {
+    let mut arguments = match rest.get(1) {
         None => Value::obj(),
-        Some(text) => Value::parse(text).map_err(|e| format!("arguments are not JSON: {e}"))?,
+        Some(text) => {
+            let (text, base) = match text.strip_prefix('@') {
+                Some(file) => (
+                    std::fs::read_to_string(file).map_err(|e| format!("cannot read {file}: {e}"))?,
+                    Path::new(file).parent().unwrap_or(Path::new(".")).to_path_buf(),
+                ),
+                None => (text.to_string(), PathBuf::from(".")),
+            };
+            let mut value = Value::parse(&text).map_err(|e| format!("arguments are not JSON: {e}"))?;
+            expand_files(&mut value, &base)?;
+            value
+        }
     };
-    let config = config_from_env().map_err(|e| e.0)?;
-    let mut client = Client::new(&config.url, &config.token).map_err(|e| e.0)?;
-    client.initialize("screenwords-cli").map_err(|e| format!("initialize: {e}"))?;
-    let (is_error, result) = client.call(tool, Some(arguments)).map_err(|e| format!("{tool}: {e}"))?;
+    let (is_error, result) = match project {
+        Some(bundle) => {
+            if args.iter().any(|a| a == "--create") && !bundle.join("project.json").exists() {
+                screenwords::server::create_bundle(&bundle, !args.iter().any(|a| a == "--format=16:9"))?;
+            }
+            match screenwords::server::call_on_bundle(&bundle, tool, &arguments) {
+                Ok(result) => (false, result),
+                Err(refused) => (true, refused),
+            }
+        }
+        None => {
+            let config = config_from_env().map_err(|e| e.0)?;
+            let mut client = Client::new(&config.url, &config.token).map_err(|e| e.0)?;
+            client.initialize("screenwords-cli").map_err(|e| format!("initialize: {e}"))?;
+            client.call(tool, Some(std::mem::replace(&mut arguments, Value::obj()))).map_err(|e| format!("{tool}: {e}"))?
+        }
+    };
     println!("{}", result.to_string_pretty(false));
     Ok(if is_error { ExitCode::from(1) } else { ExitCode::SUCCESS })
 }

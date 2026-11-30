@@ -3,7 +3,7 @@
  * A few frames of a Screenwords player page, as pictures and as measurements.
  *
  *   node tools/preview-frames.mjs --html <player.html> --out-dir <dir>
- *        --times 0.8,3.2,6 [--scale 0.5] [--name preview]
+ *        --times 0.8,3.2,6 [--scale 0.5] [--name preview] [--elements]
  *
  * Each time is drawn exactly as the MP4 render draws it (same page, same
  * deterministic t), captured with its DOM overlays, and written as
@@ -33,6 +33,10 @@
  * box is in 0-1 of the frame (it goes below 0 or above 1 where the component
  * leaves the frame); cover is the share of the frame its box takes.
  *
+ * With --elements an HTML scene also lists what it shows, piece by piece:
+ * elements [{what, x, y, w, h}] in the scene's own 1080-wide pixels (the
+ * units its CSS is written in), so two edges can be compared as numbers.
+ *
  * Requires Chrome (CHROME_PATH overrides it).
  */
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -50,8 +54,9 @@ const outDir = arg('out-dir');
 const name = arg('name', 'preview');
 const scale = Math.max(0.1, Math.min(1, Number(arg('scale', '0.5'))));
 const times = String(arg('times', '')).split(',').map(Number).filter(n => Number.isFinite(n) && n >= 0);
+const withElements = args.includes('--elements');
 if (!htmlPath || !outDir || !times.length) {
-  console.error('usage: preview-frames.mjs --html FILE --out-dir DIR --times 0.8,3.2 [--scale 0.5] [--name preview]');
+  console.error('usage: preview-frames.mjs --html FILE --out-dir DIR --times 0.8,3.2 [--scale 0.5] [--name preview] [--elements]');
   process.exit(2);
 }
 const PORT = Number(process.env.CDP_PORT || 9361);
@@ -71,7 +76,7 @@ process.on('SIGTERM', () => { cleanup(); process.exit(143); });
 const PAGE_MEASURE = `(() => {
   const DOM = { titleCard: 'title', numberCounter: 'counter', lowerThird: 'lower', kineticWords: 'kinetic', captions: 'kinetic', subtitleBar: 'subbar' };
   const S = 4;                       /* measured at a quarter of the drawing space */
-  return at => {
+  return (at, withElements) => {
     const W = 1080, H = 1080 * (D.height || 1920) / (D.width || 1080);
     const M = Math.round(W * 0.3);   /* margin, so what leaves the frame is still seen */
     const cw = Math.ceil((W + 2 * M) / S), ch = Math.ceil((H + 2 * M) / S);
@@ -111,10 +116,19 @@ const PAGE_MEASURE = `(() => {
           if (look.visibility === 'hidden' || look.display === 'none' || Number(look.opacity) < 0.05) continue;
           const rects = el.firstElementChild ? own.flatMap(n => { range.selectNodeContents(n); return [...range.getClientRects()]; }) : [el.getBoundingClientRect()];
           const w = windowOf(el);
+          let el_l = Infinity, el_t = Infinity, el_r = -Infinity, el_b = -Infinity;
           for (const q of rects) {
             const ql = Math.max(q.left, w.l), qt = Math.max(q.top, w.t), qr = Math.min(q.right, w.r), qb = Math.min(q.bottom, w.b);
             if (qr <= ql || qb <= qt) continue;
-            l = Math.min(l, ql); t = Math.min(t, qt); r = Math.max(r, qr); b = Math.max(b, qb);
+            el_l = Math.min(el_l, ql); el_t = Math.min(el_t, qt); el_r = Math.max(el_r, qr); el_b = Math.max(el_b, qb);
+          }
+          if (el_r <= el_l) continue;
+          l = Math.min(l, el_l); t = Math.min(t, el_t); r = Math.max(r, el_r); b = Math.max(b, el_b);
+          if (withElements) {
+            const px = v => Math.round(v / stage.width * W);
+            const said = (el.textContent || '').replace(/\\s+/g, ' ').trim();
+            const what = said ? said.slice(0, 32) : el.tagName.toLowerCase() + (el.classList[0] ? '.' + el.classList[0] : '');
+            (row.elements = row.elements || []).push({ what, x: px(el_l - stage.left), y: px(el_t - stage.top), w: px(el_r - el_l), h: px(el_b - el_t) });
           }
         }
         if (r > l && b > t) row.box = { x: (l - stage.left) / stage.width, y: (t - stage.top) / stage.height, w: (r - l) / stage.width, h: (b - t) / stage.height };
@@ -226,7 +240,7 @@ try {
       if (pending.length) { await Promise.race([Promise.all(pending.map(i => new Promise(r => { i.onload = i.onerror = r; }))), new Promise(r => setTimeout(r, 4000))]); safeDraw(); }
       return true;
     })()`);
-    const components = JSON.parse(await page.evaluate(`JSON.stringify(__measure(${at.toFixed(5)}))`));
+    const components = JSON.parse(await page.evaluate(`JSON.stringify(__measure(${at.toFixed(5)}, ${withElements}))`));
     const shot = await page.send('Page.captureScreenshot', { format: 'png', clip });
     const detail = await page.evaluate(`(${PAGE_DETAIL})(${JSON.stringify(shot.data)})`);
     const file = join(outDir, `${name}-${String(Math.round(at * 1000)).padStart(6, '0')}.png`);
@@ -238,7 +252,7 @@ try {
     const later = Math.min(at + SETTLE_S, Math.max(0, info.duration - 0.001));
     if (later > at + 0.05) {
       await page.evaluate(`t = ${later.toFixed(5)}; safeDraw(); true`);
-      const settled = JSON.parse(await page.evaluate(`JSON.stringify(__measure(${later.toFixed(5)}))`));
+      const settled = JSON.parse(await page.evaluate(`JSON.stringify(__measure(${later.toFixed(5)}, false))`));
       for (const row of components) {
         const s = settled.find(x => x.id === row.id);
         if (s && s.box && row.end - later > 0.02) row.settled = s.box;

@@ -200,7 +200,11 @@ pub fn layout_notes(frames: &[Value]) -> (Vec<String>, Vec<String>) {
                 }
             }
         }
-        let placed: Vec<&Seen> = rows.iter().filter(|s| is_placed(s) && s.rect.is_some()).collect();
+        // A scene still opening over the one before it (set_scenes lead)
+        // passes over everything on its way in: a transition, not a collision.
+        let is_html = |s: &Seen| s.component_id.starts_with("htmlOverlay_");
+        let opening = |s: &Seen| is_html(s) && t - s.start < OPENING_S && rows.iter().any(|o| is_html(o) && o.start < s.start - 0.001);
+        let placed: Vec<&Seen> = rows.iter().filter(|s| is_placed(s) && s.rect.is_some() && !opening(s)).collect();
         for (i, a) in placed.iter().enumerate() {
             for b in placed.iter().skip(i + 1) {
                 let (ra, rb) = (a.rect.unwrap(), b.rect.unwrap());
@@ -230,6 +234,9 @@ pub fn layout_notes(frames: &[Value]) -> (Vec<String>, Vec<String>) {
     }
     (problems.into_iter().map(|(_, t)| t).collect(), overlaps.into_iter().map(|(_, t)| t).collect())
 }
+
+/// How long a scene that opens over the one before it counts as arriving.
+const OPENING_S: f64 = 1.0;
 
 /// Below this share of the drawn frame carrying anything, a frame reads as
 /// empty on a phone: a short line of text alone on a plain backdrop.
@@ -308,22 +315,34 @@ pub fn preview_frames(project: &crate::project::Project, base: &Path, args: &Val
         let player = base.join(".preview-player.html");
         std::fs::write(&player, html.as_bytes()).map_err(|e| format!("cannot write the player: {e}"))?;
         let out_dir = base.join(".preview");
-        // Only this call's frames are in the folder afterwards.
-        let _ = std::fs::remove_dir_all(&out_dir);
-        let out = std::process::Command::new("node")
-            .arg(&tool)
+        // A name keeps its latest call: looks under other names stay to be compared.
+        let name = args.get("name").and_then(Value::as_str).unwrap_or("frame");
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return Err("name: letters, digits and '-' (it names the sheet and the frames)".into());
+        }
+        for old in std::fs::read_dir(&out_dir).into_iter().flatten().flatten() {
+            let file = old.file_name().to_string_lossy().into_owned();
+            let stamp = file.strip_prefix(name).and_then(|rest| rest.strip_prefix('-')).and_then(|rest| rest.strip_suffix(".png"));
+            if stamp.is_some_and(|s| s == "sheet" || s.chars().all(|c| c.is_ascii_digit())) {
+                let _ = std::fs::remove_file(old.path());
+            }
+        }
+        let mut node = std::process::Command::new("node");
+        node.arg(&tool)
             .arg("--html")
             .arg(&player)
             .arg("--out-dir")
             .arg(&out_dir)
             .arg("--name")
-            .arg("frame")
+            .arg(name)
             .arg("--scale")
             .arg(format!("{scale:.3}"))
             .arg("--times")
-            .arg(times.iter().map(|t| format!("{t:.3}")).collect::<Vec<_>>().join(","))
-            .output()
-            .map_err(|e| format!("cannot start node: {e}"));
+            .arg(times.iter().map(|t| format!("{t:.3}")).collect::<Vec<_>>().join(","));
+        if args.get("elements").and_then(Value::as_bool) == Some(true) {
+            node.arg("--elements");
+        }
+        let out = node.output().map_err(|e| format!("cannot start node: {e}"));
         let _ = std::fs::remove_file(&player);
         let out = out?;
         if !out.status.success() {
@@ -347,7 +366,7 @@ pub fn preview_frames(project: &crate::project::Project, base: &Path, args: &Val
         r.set("sparse", Value::Array(sparse_notes(&frames).iter().map(|p| Value::str(p)).collect()));
         r.set(
             "next",
-            Value::str("Open the sheet image and look at it: the boxes catch what leaves the frame and sparse catches bare frames, not what looks dull or crowded. box is {x, y, w, h} in 0-1 of the frame, measured from the pixels the component painted."),
+            Value::str("Open the sheet image and look at it: the boxes catch what leaves the frame and sparse catches bare frames, not what looks dull or crowded. box is {x, y, w, h} in 0-1 of the frame, measured from the pixels the component painted; elements (with elements: true) are an HTML scene's pieces in its own 1080-wide pixels."),
         );
         Ok(r)
     })();
@@ -373,6 +392,9 @@ fn slim_frame(frame: &Value) -> Value {
                     o.set("id", row.get("id").cloned().unwrap_or(Value::Null));
                     o.set("componentId", row.get("componentId").cloned().unwrap_or(Value::Null));
                     o.set("box", row.get("box").cloned().unwrap_or(Value::Null));
+                    if let Some(elements) = row.get("elements") {
+                        o.set("elements", elements.clone());
+                    }
                     o
                 })
                 .collect(),
@@ -614,6 +636,8 @@ mod tests {
         assert!(!tool.contains("el.tagName === 'STYLE' || el.firstElementChild) continue"), "the old leaf-only rule is back");
         // a picture cropped by a frame inside the scene is measured as the frame shows it
         assert!(tool.contains("const w = windowOf(el);") && tool.contains("if (qr <= ql || qb <= qt) continue;"), "a cropped element is measured at its full size");
+        // --elements lists a scene's pieces in the pixels its CSS is written in
+        assert!(tool.contains("row.elements = row.elements || []") && tool.contains("Math.round(v / stage.width * W)"), "a scene's pieces are not listed");
     }
 
     #[test]
@@ -631,6 +655,20 @@ mod tests {
         assert_eq!(notes.len(), 1, "a transition's covered moment is not a bare frame: {notes:?}");
         assert!(notes[0].contains("23.1s") && notes[0].contains("8%") && notes[0].contains("kineticType"), "{}", notes[0]);
         assert!(!notes[0].contains("kineticWords"), "captions are not the frame's content: {}", notes[0]);
+    }
+
+    #[test]
+    fn a_scene_opening_over_another_is_not_an_overlap() {
+        // 0.3 s into a push: the new scene crosses the captions on its way in.
+        let rows = |t_start: f64| format!(
+            r#"[{{"id": "cmp_a", "componentId": "htmlOverlay_a", "box": {{"x": 0.05, "y": 0.1, "w": 0.9, "h": 0.5}}, "cover": 0.45, "start": 0, "end": 19.4}},
+            {{"id": "cmp_b", "componentId": "htmlOverlay_b", "box": {{"x": 0.05, "y": 0.7, "w": 0.9, "h": 0.2}}, "cover": 0.18, "start": {t_start}, "end": 33}},
+            {{"id": "cmp_k", "componentId": "kineticWords", "box": {{"x": 0.1, "y": 0.75, "w": 0.8, "h": 0.05}}, "cover": 0.04, "start": 0, "end": 50}}]"#
+        );
+        assert!(layout_notes(&[frame(19.1, &rows(18.8))]).1.is_empty(), "the scene is still arriving");
+        let settled = layout_notes(&[frame(19.1, &rows(12.0))]).1;
+        assert_eq!(settled.len(), 1, "once it has arrived, covering the captions is a finding: {settled:?}");
+        assert!(settled[0].contains("htmlOverlay_b") && settled[0].contains("kineticWords"), "{settled:?}");
     }
 
     #[test]
