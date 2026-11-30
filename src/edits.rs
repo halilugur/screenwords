@@ -572,9 +572,13 @@ fn add_component(
     Ok(id)
 }
 
-/// Where a component lives when no trackId is given: a caption goes on the
-/// caption track, a background on the scenes overlay, anything else on a
-/// plain overlay (never the scenes track, which holds the backdrop).
+/// Components that play footage (import_video frames).
+const FOOTAGE_IDS: [&str; 1] = ["videoClip"];
+
+/// Where a component lives when no trackId is given: footage on the Video
+/// track, a caption on the caption track, a background on the scenes
+/// overlay, anything else on a plain overlay (never the scenes track, which
+/// holds the backdrop).
 fn component_home(tracks: &[Value], component_id: &str) -> usize {
     let is_overlay = |t: &Value| t.get("kind").and_then(Value::as_str) == Some("overlay");
     let is_caption = |t: &Value| t.get("kind").and_then(Value::as_str) == Some("caption");
@@ -586,7 +590,11 @@ fn component_home(tracks: &[Value], component_id: &str) -> usize {
         .filter(|(_, t)| is_overlay(t))
         .map(|(i, _)| i)
         .collect();
+    let is_video = |t: &Value| t.get("kind").and_then(Value::as_str) == Some("video");
     let pick = match crate::catalog::category_of(component_id) {
+        // Footage is the picture itself: it sits on the Video track, under
+        // the scenes and overlays drawn after it.
+        _ if FOOTAGE_IDS.contains(&component_id) => tracks.iter().position(is_video).or_else(|| overlays.first().copied()),
         Some("background") => overlays.iter().copied().find(|&i| is_scenes(&tracks[i])),
         Some("caption") => tracks
             .iter()
@@ -2923,13 +2931,15 @@ mod tests {
     fn components_land_on_the_track_their_category_needs() {
         // A title is an overlay, a caption belongs on the caption track, and a
         // background belongs on the scenes track. Piling everything onto the
-        // first overlay made title cards masquerade as scenes.
+        // first overlay made title cards masquerade as scenes. Footage is the
+        // picture itself and goes on the Video track, under everything.
         let mut d = Document::new(crate::server::blank_project("Blank", true));
         let edits: Vec<EditOp> = [
             ("titleCard", "Overlays"),
             ("kineticWords", "Captions"),
             ("ambientBackground", "Scenes"),
             ("captions", "Captions"),
+            ("videoClip", "Video"),
         ]
         .iter()
         .map(|(component, _)| {
@@ -2949,6 +2959,7 @@ mod tests {
             ("kineticWords", "Captions"),
             ("ambientBackground", "Scenes"),
             ("captions", "Captions"),
+            ("videoClip", "Video"),
         ] {
             let track = p
                 .tracks()
