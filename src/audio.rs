@@ -31,6 +31,33 @@ pub struct Sound {
     pub bytes: Vec<u8>,
 }
 
+/// A copy of a film's sound for listening in the editor: AAC in an M4A
+/// (a tenth of the WAV, so a long film's track loads and seeks quickly),
+/// or the sound itself when ffmpeg is missing or fails. Renders keep the
+/// exact WAV.
+pub fn listening_copy(sound: Sound) -> Sound {
+    if sound.mime != "audio/wav" {
+        return sound;
+    }
+    let (wav, m4a) = (crate::server::temp_path("listen", "wav"), crate::server::temp_path("listen", "m4a"));
+    let made = std::fs::write(&wav, &sound.bytes).is_ok()
+        && std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-i"])
+            .arg(&wav)
+            .args(["-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart"])
+            .arg(&m4a)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+    let bytes = if made { std::fs::read(&m4a).ok() } else { None };
+    let _ = std::fs::remove_file(&wav);
+    let _ = std::fs::remove_file(&m4a);
+    match bytes {
+        Some(bytes) => Sound { mime: "audio/mp4".into(), bytes },
+        None => sound,
+    }
+}
+
 /// The finished track and anything that could not go into it.
 pub struct FilmSound {
     pub sound: Option<Sound>,

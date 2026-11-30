@@ -17,9 +17,37 @@ pub struct Ui {
     pub document: std::sync::Arc<Mutex<Document>>,
     /// The open project's bundle folder, shared with the MCP server.
     pub place: crate::server::Place,
+    /// The film's mixed sound as the editor last heard it, with what it was
+    /// made from: a long film's mix takes seconds, and the browser asks for
+    /// it in many byte ranges, so it is made once per change of the sound.
+    sound: Mutex<Option<(String, std::sync::Arc<crate::audio::Sound>)>>,
 }
 
 impl Ui {
+    pub fn new(document: std::sync::Arc<Mutex<Document>>, place: crate::server::Place) -> Ui {
+        Ui { document, place, sound: Mutex::new(None) }
+    }
+
+    /// The film's sound for listening, mixed (and compressed) only when what
+    /// it is made of changed.
+    fn sound(&self) -> Option<std::sync::Arc<crate::audio::Sound>> {
+        let base = self.base();
+        let (key, project) = {
+            let doc = self.document.lock().unwrap();
+            let p = doc.project();
+            (sound_key(p), p.clone())
+        };
+        if let Some((k, s)) = self.sound.lock().unwrap().as_ref() {
+            if *k == key {
+                return Some(s.clone());
+            }
+        }
+        let mixed = crate::audio::film_sound(&project, base.as_deref(), crate::render::film_duration(&project)).sound?;
+        let sound = std::sync::Arc::new(crate::audio::listening_copy(mixed));
+        *self.sound.lock().unwrap() = Some((key, sound.clone()));
+        Some(sound)
+    }
+
     fn base(&self) -> Option<std::path::PathBuf> {
         self.place.lock().unwrap().clone()
     }
@@ -62,17 +90,12 @@ fn route(ui: &Ui, request: &Request) -> Response {
             Response::html(&crate::render::render_html_in(&p, ui.base().as_deref()))
         }
         ("GET", "/api/audio") => {
-            let base = ui.base();
             // The film's track as the export hears it: narration plus any
             // music and effects.
-            let sound = {
-                let doc = ui.document.lock().unwrap();
-                let p = doc.project();
-                crate::audio::film_sound(p, base.as_deref(), crate::render::film_duration(p)).sound
-            };
-            let Some(crate::audio::Sound { mime, bytes }) = sound else {
+            let Some(sound) = ui.sound() else {
                 return Response::text(404, "no audio found");
             };
+            let (mime, bytes) = (sound.mime.clone(), &sound.bytes);
             let mut r = match parse_range(request.header("range"), bytes.len()) {
                 RangeSpec::Unsatisfiable => {
                     let mut r = Response::text(416, "");
@@ -89,7 +112,7 @@ fn route(ui: &Ui, request: &Request) -> Response {
                     ));
                     r
                 }
-                RangeSpec::Full => Response::binary(200, &mime, bytes),
+                RangeSpec::Full => Response::binary(200, &mime, bytes.to_vec()),
             };
             // A regenerated narration replaces the same file name: never let a
             // browser serve byte ranges from the previous take.
@@ -1091,6 +1114,29 @@ fn json_error(code: &str, message: &str) -> String {
 /// A file the project keeps under media/ (imported images, footage frames),
 /// so the editor's canvas draws what the render embeds. Only plain names
 /// below media/ are served: no "..", no hidden files, no absolute paths.
+/// What a film's sound is made of: its audio events and which tracks are
+/// muted, the narration and the film's length. Scene edits leave it alone.
+fn sound_key(p: &crate::project::Project) -> String {
+    let mut key = Value::obj();
+    key.set(
+        "tracks",
+        Value::Array(
+            p.tracks()
+                .iter()
+                .map(|t| {
+                    let mut o = Value::obj();
+                    o.set("muted", Value::Bool(t.is_muted()));
+                    o.set("events", Value::Array(t.audio_events().to_vec()));
+                    o
+                })
+                .collect(),
+        ),
+    );
+    key.set("voice", p.transcripts().first().and_then(|t| t.get("assetId")).cloned().unwrap_or(Value::Null));
+    key.set("duration", Value::from_f64(crate::render::film_duration(p)));
+    key.to_string()
+}
+
 fn serve_media(base: Option<std::path::PathBuf>, path: &str) -> Response {
     let rel = path.trim_start_matches('/');
     let safe = rel.split('/').all(|seg| !seg.is_empty() && !seg.starts_with('.') && !seg.contains('\\'));
@@ -1247,10 +1293,7 @@ mod tests {
     }
 
     fn ui_for(document: Document, project_path: &str) -> Ui {
-        Ui {
-            document: std::sync::Arc::new(Mutex::new(document)),
-            place: std::sync::Arc::new(Mutex::new(project_base(project_path))),
-        }
+        Ui::new(std::sync::Arc::new(Mutex::new(document)), std::sync::Arc::new(Mutex::new(project_base(project_path))))
     }
 
     #[test]
@@ -1417,6 +1460,30 @@ mod tests {
         assert_eq!(frames_written("frame 1574/1574 (40.0 fps)"), Some((1574, 1574)));
         assert_eq!(frames_written("rendering 1574 frames at 1080x1920 30fps"), None);
         assert_eq!(frames_written("done out.mp4 in 39.1s"), None);
+    }
+
+    #[test]
+    fn the_editor_mixes_the_film_sound_once_per_change_of_it() {
+        // A 14-minute film's mix took 2.7 s and 80 MB, and the browser asks
+        // for it in many byte ranges: every seek mixed it again.
+        let mut doc = Document::new(crate::server::blank_project("Ses", true));
+        doc.apply_edits(None, None, &[
+            EditOp::new("author_transcript", Value::parse(r#"{"text":"Bir iki üç dört beş."}"#).unwrap()),
+            EditOp::new("add_music", Value::parse(r#"{"mood":"calm","seed":3}"#).unwrap()),
+        ]).unwrap();
+        let ui = ui_for(doc, "");
+        let first = ui.sound().expect("a film with music has a sound");
+        assert!(std::sync::Arc::ptr_eq(&first, &ui.sound().unwrap()), "mixed again with nothing changed");
+        ui.document.lock().unwrap().apply_edits(None, None, &[EditOp::new("add_component",
+            Value::parse(r#"{"componentId":"titleCard","start":0,"duration":1,"params":{"text":"x"}}"#).unwrap())]).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&first, &ui.sound().unwrap()), "a scene edit does not change the sound");
+        let event = ui.document.lock().unwrap().project().tracks().iter().flat_map(|t| t.audio_events().to_vec())
+            .find(|e| e.get("role").and_then(Value::as_str) == Some("music")).unwrap().get("id").and_then(Value::as_str).unwrap().to_string();
+        ui.document.lock().unwrap().apply_edits(None, None, &[EditOp::new("update_audio",
+            Value::parse(&format!(r#"{{"eventId":"{event}","gainDB":-20}}"#)).unwrap())]).unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&first, &ui.sound().unwrap()), "a quieter music bed must be mixed again");
+        let res = handle(&ui, &request("GET", "/api/audio", ""));
+        assert!(res.status == 200 || res.status == 404, "{}", res.status);
     }
 
     #[test]
@@ -1656,11 +1723,14 @@ mod tests {
         assert!(saved.contains("data:audio/wav;base64,"), "narration was not embedded");
         assert!(!saved.contains("\"path\""), "the audio asset still points at a file");
 
-        // The editor's player streams the same embedded bytes.
+        // The editor's player hears the narration: an AAC listening copy, or
+        // the WAV itself where ffmpeg is missing.
         let audio = handle(&ui, &request("GET", "/api/audio", ""));
         assert_eq!(audio.status, 200);
-        assert_eq!(&audio.body[0..4], b"RIFF");
-        assert!(audio.body.len() > 44, "embedded wav has no samples");
+        let (wav, m4a) = (&audio.body[0..4] == b"RIFF", &audio.body[4..8] == b"ftyp");
+        assert!(wav || m4a, "neither a WAV nor an M4A: {:?}", &audio.body[0..8]);
+        assert_eq!(audio.content_type, if wav { "audio/wav" } else { "audio/mp4" });
+        assert!(audio.body.len() > 44, "the narration has no samples");
         assert!(saved.contains("aud_narration_en"), "voice event was not saved");
         let doc = ui.document.lock().unwrap();
         let after = doc.project().settings().target_duration().map(|t| t.seconds()).unwrap_or(0.0);

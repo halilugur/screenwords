@@ -1645,7 +1645,7 @@ fn arg_f64(args: &Value, key: &str) -> Option<f64> {
     args.get(key).and_then(|x| x.as_f64().or_else(|| x.as_i64().map(|v| v as f64)))
 }
 
-fn temp_path(stem: &str, ext: &str) -> std::path::PathBuf {
+pub(crate) fn temp_path(stem: &str, ext: &str) -> std::path::PathBuf {
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     std::env::temp_dir().join(format!("screenwords-{stem}-{}-{stamp}.{ext}", std::process::id()))
 }

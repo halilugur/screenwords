@@ -458,10 +458,10 @@ fn cmd_ui(args: &[String]) -> Result<ExitCode, String> {
     let listener = std::net::TcpListener::bind(("127.0.0.1", port))
         .map_err(|e| format!("cannot bind 127.0.0.1:{port}: {e}"))?;
     let addr = listener.local_addr().map_err(|e| e.to_string())?;
-    let ui = std::sync::Arc::new(screenwords::ui::Ui {
-        document: std::sync::Arc::new(std::sync::Mutex::new(doc)),
-        place: std::sync::Arc::new(std::sync::Mutex::new(bundle_base(target))),
-    });
+    let ui = std::sync::Arc::new(screenwords::ui::Ui::new(
+        std::sync::Arc::new(std::sync::Mutex::new(doc)),
+        std::sync::Arc::new(std::sync::Mutex::new(bundle_base(target))),
+    ));
     println!("screenwords {} — web editor (Ctrl-C to stop)", screenwords::VERSION);
     println!("UI: http://127.0.0.1:{}/", addr.port());
     screenwords::httpd::serve(listener, move |request| screenwords::ui::handle(&ui, request));
@@ -498,7 +498,7 @@ fn cmd_app(args: &[String]) -> Result<ExitCode, String> {
     let (server, mut ready) =
         screenwords::server::McpServer::new_with_token(shared.clone(), bundle_path, server_token()?);
     ready = ready.replace("__PORT__", &addr.port().to_string());
-    let ui = std::sync::Arc::new(screenwords::ui::Ui { document: shared, place: server.place.clone() });
+    let ui = std::sync::Arc::new(screenwords::ui::Ui::new(shared, server.place.clone()));
     println!("screenwords {} — editor (UI + MCP on one document, Ctrl-C to stop)", screenwords::VERSION);
     println!("UI:  http://127.0.0.1:{}/", addr.port());
     println!("MCP: {ready}");
