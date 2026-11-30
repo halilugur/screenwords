@@ -1113,14 +1113,21 @@ function pointOf(v, fx, fy) { return v && typeof v === 'object' && Number.isFini
 `;
   const warns = [];
   const page = vm.createContext({ console: { log() {}, error() {}, warn: (...a) => warns.push(a.map(String).join(' ')) }, Math, Map, Set, Array, Object, String, Number, JSON, isFinite, isNaN, parseFloat, parseInt, Path2D, DOMMatrix, Uint8ClampedArray });
-  vm.runInContext(host + all + '\n;globalThis.__page = { ids: Array.from(new Set([].concat(RENDERED_IDS, EXTRA_COMPONENT_IDS, SW_SCENE_IDS))), draw: drawSharedComponents };', page);
-  const { ids, draw } = page.__page;
+  vm.runInContext(host + all + '\n;globalThis.__page = { ids: Array.from(new Set([].concat(RENDERED_IDS, EXTRA_COMPONENT_IDS, SW_SCENE_IDS, SP_IDS))), draw: drawSharedComponents, sp: { spSpring, spNumber, spUpper, spWordTime, spAt, spBalance } };', page);
+  const { ids, draw, sp } = page.__page;
   MockCtx.prototype.getTransform = function () { return new DOMMatrix(); };
   const paramSets = [
     {},
     { text: 'Hello world again', title: 'Title', subtitle: 'Sub', value: 42, label: 'L', items: [{ label: 'a', value: 3 }, { label: 'b', value: 7 }] },
     { position: { x: 0.2, y: 0.8 }, color: '#FF0000', size: 0, width: 0, height: 0, value: -5, max: 0, from: 0 },
-    { text: '', items: [], position: 'bad', size: 'x', value: 'abc', from: 'abc', max: 'abc' }
+    { text: '', items: [], position: 'bad', size: 'x', value: 'abc', from: 'abc', max: 'abc' },
+    /* showpieces: their own data, word-locked, and malformed */
+    { text: 'Yapay zekâ', kicker: '60 saniyede', subtitle: 'ne yapıyor?', at: 'w1', lines: [{ text: 'bir iki', at: 'w2', emphasis: true }, 'üç'],
+      to: 5000000000, tags: ['GPT', { text: 'Claude' }], points: [{ lat: 41, lon: 29, label: 'İstanbul' }, { lat: 51, lon: 0 }], arcs: [[0, 1]],
+      prompt: 'Token nedir?', answer: 'Token, metnin küçük parçalarıdır ve uzunkelimeler bölünür.', showTokens: true, answerAt: 'w2',
+      stops: [{ x: 0.5, y: 0.3, zoom: 1.6, at: 'w2' }], highlight: { x: 0.1, y: 0.2, w: 0.5, h: 0.1, label: 'Burada' }, src: 'media/x.png',
+      items: [{ label: 'içtim', value: 92, highlight: true }, { label: 'uçurdum', value: 1 }], device: 'laptop' },
+    { lines: 'x', tags: [null, 5], points: 'x', arcs: [[9, 7]], stops: [null], to: 'x', at: 'nope', answer: null, items: [{ value: 'x' }] }
   ];
   const words = [{ id: 'w1', text: 'hello', start: 0, end: 1 }, { id: 'w2', text: 'world', start: 1, end: 2 }];
   const failedIds = new Set();
@@ -1134,6 +1141,18 @@ function pointOf(v, fx, fy) { return v && typeof v === 'object' && Number.isFini
     if (why) { failedIds.add(id); check(`catalog: ${id} draws cleanly (params ${k}, ${W}x${H}, t ${t})`, false, why.slice(0, 200)); }
   }
   check('catalog: every id was drawn', ids.length > 500, ids.length);
+  // The showpieces' motion core: a spring starts at rest and settles at 1
+  // with a small overshoot; numbers and capitals follow the language.
+  {
+    const curve = Array.from({ length: 301 }, (_, i) => sp.spSpring(i / 100, 180, 20));
+    check('showpiece spring: at rest before release', sp.spSpring(0) === 0 && sp.spSpring(-1) === 0);
+    check('showpiece spring: settles at 1', Math.abs(curve[300] - 1) < 1e-3, curve[300]);
+    check('showpiece spring: overshoot under 6 %', Math.max(...curve) < 1.06, Math.max(...curve));
+    check('showpiece numbers: Turkish grouping', sp.spNumber(5000000000, 'tr', 0) === '5.000.000.000', sp.spNumber(5000000000, 'tr', 0));
+    check('showpiece capitals: Turkish dotted İ', sp.spUpper('istanbul ılık', 'tr') === 'İSTANBUL ILIK', sp.spUpper('istanbul ılık', 'tr'));
+    check('showpiece timing: a word id resolves to when it is spoken', sp.spAt({ words }, { start: 0 }, 'w2', 0) === 1 && sp.spAt({ words }, { start: 4 }, 'nope', 0.5) === 4.5);
+    check('showpiece lines: two balanced lines', JSON.stringify(sp.spBalance('bir iki üç dört', 2)) === JSON.stringify(['bir iki', 'üç dört']));
+  }
   // A code overlay's frame: word times, progress since a moment, and the
   // helpers a drawing leans on, called the way a film calls them.
   {

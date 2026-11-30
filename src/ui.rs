@@ -1604,11 +1604,11 @@ mod tests {
         let res = handle(&ui, &request("GET", "/api/catalog", ""));
         assert_eq!(res.status, 200);
         let json = Value::parse(&String::from_utf8_lossy(&res.body)).unwrap();
-        assert_eq!(json.get("total").and_then(Value::as_i64), Some(602));
+        assert_eq!(json.get("total").and_then(Value::as_i64), Some(612));
         let cats = json.get("categories").and_then(Value::as_array).unwrap();
-        assert_eq!(cats.len(), 9);
+        assert_eq!(cats.len(), 10);
         let comps = json.get("components").and_then(Value::as_array).unwrap();
-        assert_eq!(comps.len(), 602);
+        assert_eq!(comps.len(), 612);
     }
 
     #[test]

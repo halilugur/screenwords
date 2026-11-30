@@ -119,7 +119,7 @@ vm.runInContext(host + lib + `
   };
 }
 globalThis.__page = {
-  ids: Array.from(new Set([].concat(RENDERED_IDS, EXTRA_COMPONENT_IDS, SW_SCENE_IDS))),
+  ids: Array.from(new Set([].concat(RENDERED_IDS, EXTRA_COMPONENT_IDS, SW_SCENE_IDS, typeof SP_IDS !== 'undefined' ? SP_IDS : []))),
   toolkit: SWDraw,
   draw: drawSharedComponents, scene: sharedSceneOverride, transforms: sharedSceneTransforms,
   post: typeof sharedPostFX === 'function' ? sharedPostFX : null,
@@ -132,7 +132,12 @@ const words = [{ id: 'w1', text: 'hello', start: 0, end: 1 }, { id: 'w2', text: 
 const typical = () => ({
   text: 'Hello world again', title: 'Title', subtitle: 'Sub', label: 'Label', value: 0.5,
   items: [{ label: 'a', value: 3 }, { label: 'b', value: 7 }, { label: 'c', value: 5 }],
-  rows: [{ label: 'a', value: 3 }, { label: 'b', value: 7 }]
+  rows: [{ label: 'a', value: 3 }, { label: 'b', value: 7 }],
+  /* showpieces */
+  lines: [{ text: 'one two', at: 'w1', emphasis: true }, 'three'], tags: ['a', { text: 'b', color: '#ffffff' }],
+  points: [{ lat: 41, lon: 29, label: 'A' }, { lat: 40, lon: -74, label: 'B' }], arcs: [[0, 1]],
+  stops: [{ x: 0.5, y: 0.2, zoom: 1.5, at: 'w2' }], highlight: { x: 0.1, y: 0.1, w: 0.3, h: 0.1, label: 'L', at: 'w2' },
+  prompt: 'question here', answer: 'an answer streamed in tokens', to: 1500, from: 0
 });
 
 function readsOf(id) {

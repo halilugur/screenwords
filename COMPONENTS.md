@@ -1,9 +1,9 @@
 # Component catalog
 
-`list_components` reports **602** built-in ids: the original 68 plus 532
+`list_components` reports **612** built-in ids: the original 68 plus 532
 procedural components (100 in the first pack, 132 in the second, 300 in the
 third — twelve families of twenty-five, added 2026-10-30) and the
-`conversation` and `story` scenes (below). Every id has a
+`conversation` and `story` scenes and the ten showpieces (below). Every id has a
 renderer, so anything `add_component` accepts paints a picture in both the
 exported player and the editor stage.
 
@@ -818,3 +818,27 @@ cargo run -- render showcase-extras --out component-showcase-extras.html
 companion so their movement is visible). The rendered page accepts `?t=` in
 seconds, e.g. `component-showcase-extras.html?t=183.6` for `textReveal`, or
 `?t=443.6` for the first second-pack id `echoTitle`.
+
+
+## Showpieces (10)
+
+The moments a short is remembered for, in `22-showpiece.js`, all on one
+motion core: springs instead of linear tweens (`spSpring`), parts staggered
+35–120 ms apart, every part lockable to the word that introduces it
+(`params.at` = a word id, or `atSeconds`), text fitted to the frame's width,
+numbers grouped and capitals set per the film's language (`tr`: 3.680.000,
+i → İ), colours from the theme unless given. Sizes are pixels of the
+1080-wide drawing space.
+
+| Id | Draws |
+| --- | --- |
+| `heroTitle` | Frame-wide headline: letters rise on springs, extruded depth, one sheen; kicker and subtitle |
+| `kineticType` | Lines that land on their words (`lines [{text, at, emphasis}]`), word-by-word springs, emphasis underline |
+| `odometer` | Number whose digits roll like a meter, grouped per locale, with label |
+| `statBars` | Labelled bars that grow in turn with counting values; one highlighted |
+| `screenTour` | Real screenshot in a browser or phone frame; camera moves between focus stops; highlight box |
+| `chatStream` | Chat: question lands, assistant thinks, answer streams token by token (`showTokens` tints them) |
+| `particleText` | Particles fly in from the frame and settle into the word |
+| `physicsTags` | Tags drop, bounce and come to rest stacked on a floor |
+| `globeArcs` | Turning dotted globe; arcs rise between places, places pulse |
+| `deviceShowcase` | Phone turning toward the viewer in perspective, or laptop lid opening, screenshot on screen |

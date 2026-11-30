@@ -1469,6 +1469,9 @@ function drawSharedComponents(ctx, W, H, time, comps, opts) {
     else if (DRAW_FALLBACK_SET.has(c.componentId)) {
       drawFallbackComponent(ctx, W, H, time, prog, c, p, GA, opts);
     }
+    else if (typeof SP_COMPONENT_SET !== 'undefined' && SP_COMPONENT_SET.has(c.componentId)) {
+      drawShowpiece(ctx, W, H, time, prog, c, p, GA, opts);
+    }
     else if (EXTRA_COMPONENT_SET.has(c.componentId)) {
       drawExtraComponent(ctx, W, H, time, prog, c, p, GA);
     }

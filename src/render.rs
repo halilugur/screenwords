@@ -372,6 +372,7 @@ pub const COMPONENTS: &str = concat!(
     include_str!("assets/components/19-base.js"),
     include_str!("assets/components/20-html.js"),
     include_str!("assets/components/21-look.js"),
+    include_str!("assets/components/22-showpiece.js"),
 );
 
 /// Where the library goes in a page asset.
@@ -690,13 +691,16 @@ mod tests {
         let extra = pack_ids(COMPONENTS);
         let scene = quoted_ids(block_between(COMPONENTS, "const SW_SCENE_IDS", "];"));
         assert_eq!(scene, ["conversation", "story"], "the scene registry");
+        let showpieces = quoted_ids(block_between(COMPONENTS, "const SP_IDS", "];"));
+        assert_eq!(showpieces.len(), 10, "the showpiece registry");
         assert_eq!(rendered.len(), 68, "the legacy registry must list the original 68 ids");
         assert_eq!(extra.len(), 532, "the packs must declare exactly 532 ids (232 + 300 pack 3)");
         let unique: std::collections::HashSet<&&str> = extra.iter().collect();
         assert_eq!(unique.len(), extra.len(), "the pack repeats an id");
         let catalog = crate::catalog::all_ids();
-        assert_eq!(catalog.len(), 602, "catalog size");
+        assert_eq!(catalog.len(), 612, "catalog size");
         rendered.extend(scene);
+        rendered.extend(showpieces);
         for id in &catalog {
             assert!(
                 rendered.contains(id) || extra.contains(id),
