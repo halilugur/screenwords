@@ -389,14 +389,7 @@ pub fn handle_mcp(server: &Arc<McpServer>, request: &Request) -> Response {
 
     match method.as_str() {
         "initialize" => {
-            let mut info = Value::obj();
-            info.set("name", Value::str("screenwords"));
-            info.set("version", Value::str(crate::VERSION));
-            let mut result = Value::obj();
-            result.set("protocolVersion", Value::str(PROTOCOL_VERSION));
-            result.set("capabilities", Value::obj());
-            result.set("serverInfo", info);
-            let mut response = Response::json(200, rpc_ok(&id, result));
+            let mut response = Response::json(200, rpc_ok(&id, initialize_result()));
             response
                 .extra_headers
                 .push(("Mcp-Session-Id".into(), server.session_id().to_string()));
@@ -404,24 +397,7 @@ pub fn handle_mcp(server: &Arc<McpServer>, request: &Request) -> Response {
         }
         "ping" => Response::json(200, rpc_ok(&id, Value::obj())),
         "notifications/initialized" | "notifications/cancelled" => Response::json(202, String::new()),
-        "tools/list" => {
-            let tools: Vec<Value> = TOOLS
-                .iter()
-                .map(|t| {
-                    let mut o = Value::obj();
-                    o.set("name", Value::str(t.name));
-                    o.set("description", Value::str(t.description));
-                    let mut schema = Value::obj();
-                    schema.set("type", Value::str("object"));
-                    schema.set("properties", Value::parse(tool_properties(t.name)).unwrap_or_else(|_| Value::obj()));
-                    o.set("inputSchema", schema);
-                    o
-                })
-                .collect();
-            let mut result = Value::obj();
-            result.set("tools", Value::Array(tools));
-            Response::json(200, rpc_ok(&id, result))
-        }
+        "tools/list" => Response::json(200, rpc_ok(&id, tools_list_result())),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("").to_string();
             let arguments = params.get("arguments").cloned().unwrap_or_else(Value::obj);
@@ -469,6 +445,42 @@ pub fn handle_mcp(server: &Arc<McpServer>, request: &Request) -> Response {
 ///
 /// `pub(crate)` because the web editor's `/api/synthesize` drives the same
 /// tool: one implementation of narration for MCP and the UI.
+/// The `initialize` result: also answered by the stdio proxy while the
+/// editor is still starting, so both must say the same.
+pub fn initialize_result() -> Value {
+    let mut info = Value::obj();
+    info.set("name", Value::str("screenwords"));
+    info.set("version", Value::str(crate::VERSION));
+    let mut caps = Value::obj();
+    caps.set("tools", Value::obj());
+    let mut result = Value::obj();
+    result.set("protocolVersion", Value::str(PROTOCOL_VERSION));
+    result.set("capabilities", caps);
+    result.set("serverInfo", info);
+    result
+}
+
+/// The `tools/list` result, from the one tool table (the proxy lists the same
+/// tools before the editor answers).
+pub fn tools_list_result() -> Value {
+    let tools: Vec<Value> = TOOLS
+        .iter()
+        .map(|t| {
+            let mut o = Value::obj();
+            o.set("name", Value::str(t.name));
+            o.set("description", Value::str(t.description));
+            let mut schema = Value::obj();
+            schema.set("type", Value::str("object"));
+            schema.set("properties", Value::parse(tool_properties(t.name)).unwrap_or_else(|_| Value::obj()));
+            o.set("inputSchema", schema);
+            o
+        })
+        .collect();
+    let mut result = Value::obj();
+    result.set("tools", Value::Array(tools));
+    result
+}
+
 pub(crate) fn call_tool(server: &McpServer, doc: &mut Document, name: &str, args: &Value) -> Result<Value, EditError> {
     match name {
         "get_project" => Ok(project_summary(doc)),

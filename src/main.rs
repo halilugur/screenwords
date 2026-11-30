@@ -679,7 +679,12 @@ fn cmd_mcp() -> Result<ExitCode, String> {
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let mut stderr = std::io::stderr();
-    let options = screenwords::mcp_proxy::ProxyOptions::default();
+    // SCREENWORDS_PROJECT: the project the proxy opens when a tool is called
+    // and no editor answers (so an agent can start without the app running).
+    let options = screenwords::mcp_proxy::ProxyOptions {
+        project: std::env::var_os("SCREENWORDS_PROJECT").filter(|p| !p.is_empty()).map(std::path::PathBuf::from),
+        ..screenwords::mcp_proxy::ProxyOptions::default()
+    };
     let code = screenwords::mcp_proxy::run(client, &options, stdin.lock(), stdout.lock(), &mut stderr);
     Ok(ExitCode::from(code as u8))
 }
