@@ -108,7 +108,35 @@ pub struct ApplyResult {
 struct HistoryStep {
     label: String,
     revision_before: u64,
+    /// The project as it was, with embedded payloads moved to the
+    /// document's blob store (see `Document::lighten`).
     root: Value,
+}
+
+/// An embedded payload this long (a narration, a music bed: tens of
+/// megabytes of base64) is kept once for the whole history instead of once
+/// per undo step.
+const BLOB_MIN_BYTES: usize = 64 * 1024;
+
+/// Names an asset's payload: its id, its length and a sample of its bytes.
+fn blob_key(asset_id: &str, payload: &str) -> String {
+    let bytes = payload.as_bytes();
+    let step = (bytes.len() / 64).max(1);
+    let hash = bytes.iter().step_by(step).fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x0000_0100_0000_01b3));
+    format!("{asset_id}:{}:{hash:x}", bytes.len())
+}
+
+/// Every asset's `source.dataUri` slot in a project root.
+fn payload_slots(root: &mut Value) -> Vec<(String, &mut Value)> {
+    root.get_mut("assets")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .filter_map(|asset| {
+            let id = asset.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+            Some((id, asset.get_mut("source")?.get_mut("dataUri")?))
+        })
+        .collect()
 }
 
 /// Result details individual tools contribute beyond ids.
@@ -128,6 +156,10 @@ pub struct Document {
     project: Project,
     undo_stack: Vec<HistoryStep>,
     redo_stack: Vec<HistoryStep>,
+    /// Embedded payloads the history steps refer to, each kept once:
+    /// (key, payload). An 8-minute film's narration and music are 118 MB of
+    /// base64, and every undo step used to hold its own copy.
+    blobs: Vec<(String, String)>,
     rng_state: u64,
 }
 
@@ -141,8 +173,61 @@ impl Document {
             project,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            blobs: Vec::new(),
             rng_state: seed | 1,
         }
+    }
+
+    /// A project root for the history: its large embedded payloads move to
+    /// the blob store and leave `{"$blob": key}` behind.
+    fn lighten(&mut self, mut root: Value) -> Value {
+        for (id, slot) in payload_slots(&mut root) {
+            let Value::Str(payload) = slot else { continue };
+            if payload.len() < BLOB_MIN_BYTES {
+                continue;
+            }
+            let key = blob_key(&id, payload);
+            let payload = std::mem::take(payload);
+            if !self.blobs.iter().any(|(k, _)| *k == key) {
+                self.blobs.push((key.clone(), payload));
+            }
+            let mut marker = Value::obj();
+            marker.set("$blob", Value::str(&key));
+            *slot = marker;
+        }
+        root
+    }
+
+    /// A history root made whole again: every `{"$blob": key}` gets its
+    /// payload back.
+    fn restore(&self, mut root: Value) -> Value {
+        for (_, slot) in payload_slots(&mut root) {
+            let Some(key) = slot.get("$blob").and_then(Value::as_str) else { continue };
+            if let Some((_, payload)) = self.blobs.iter().find(|(k, _)| k == key) {
+                *slot = Value::str(payload);
+            }
+        }
+        root
+    }
+
+    /// Forgets payloads no history step refers to any more.
+    fn drop_unreferenced_blobs(&mut self) {
+        let mut used: Vec<String> = Vec::new();
+        for step in self.undo_stack.iter_mut().chain(self.redo_stack.iter_mut()) {
+            for (_, slot) in payload_slots(&mut step.root) {
+                if let Some(key) = slot.get("$blob").and_then(Value::as_str) {
+                    used.push(key.to_string());
+                }
+            }
+        }
+        self.blobs.retain(|(k, _)| used.iter().any(|u| u == k));
+    }
+
+    /// Makes `root` the project and files the one it replaces as a history
+    /// step (lightened); returns that step.
+    fn swap_in(&mut self, root: Value, label: String, revision_before: u64) -> HistoryStep {
+        let old = std::mem::replace(&mut self.project.root, root);
+        HistoryStep { label, revision_before, root: self.lighten(old) }
     }
 
     pub fn project(&self) -> &Project {
@@ -234,13 +319,10 @@ impl Document {
 
         // Commit: bump revision, push one undo step.
         let revision_before = self.project.revision;
-        self.undo_stack.push(HistoryStep {
-            label: label_owned.clone().unwrap_or_else(|| "edit".into()),
-            revision_before,
-            root: self.project.root.clone(),
-        });
+        let step = self.swap_in(root, label_owned.clone().unwrap_or_else(|| "edit".into()), revision_before);
+        self.undo_stack.push(step);
         self.redo_stack.clear();
-        self.project.root = root;
+        self.drop_unreferenced_blobs();
         self.project.revision += 1;
         Ok(ApplyResult {
             revision: self.project.revision,
@@ -267,12 +349,9 @@ impl Document {
             }
         }
         let label = step.label.clone();
-        self.redo_stack.push(HistoryStep {
-            label: label.clone(),
-            revision_before: self.project.revision,
-            root: self.project.root.clone(),
-        });
-        self.project.root = step.root;
+        let restored = self.restore(step.root);
+        let redo = self.swap_in(restored, label.clone(), self.project.revision);
+        self.redo_stack.push(redo);
         self.project.revision = step.revision_before.max(1);
         Ok(label)
     }
@@ -283,12 +362,9 @@ impl Document {
             message: "nothingToRedo: the redo stack is empty".into(),
         })?;
         let label = step.label.clone();
-        self.undo_stack.push(HistoryStep {
-            label: label.clone(),
-            revision_before: self.project.revision,
-            root: self.project.root.clone(),
-        });
-        self.project.root = step.root;
+        let restored = self.restore(step.root);
+        let undo = self.swap_in(restored, label.clone(), self.project.revision);
+        self.undo_stack.push(undo);
         self.project.revision = step.revision_before;
         Ok(label)
     }
@@ -3216,6 +3292,41 @@ mod tests {
         assert_eq!(b.get("timing").and_then(|t| t.get("start")).and_then(|s| s.get("wordId")).and_then(Value::as_str), Some("w6"), "still anchored to its word");
         let (iris_after, _, _) = window(&d, "transitionIris");
         assert!(((iris_after - iris_s) - (b_start - cut_before)).abs() < 1e-6, "the transition moved with its cut");
+    }
+
+    #[test]
+    fn history_keeps_an_embedded_narration_once_not_once_per_step() {
+        // An 8-minute film (118 MB of embedded audio) cost 118 MB of memory
+        // per undo step: 911 MB after a handful of edits.
+        let mut project = crate::server::blank_project("Uzun", true);
+        let payload = format!("data:audio/wav;base64,{}", "QUJD".repeat(60_000)); // 240 KB
+        let asset = Value::parse(&format!(r#"{{"id":"ast_ses","kind":"audio","source":{{"dataUri":"{payload}"}}}}"#)).unwrap();
+        project.root.get_mut("assets").and_then(Value::as_array_mut).unwrap().push(asset);
+        let mut d = Document::new(project);
+        let uri = |d: &Document| d.project().root.get("assets").and_then(Value::as_array).unwrap()[0].get("source").and_then(|s| s.get("dataUri")).and_then(Value::as_str).map(str::len);
+        for i in 0..10 {
+            d.apply_edits(None, None, &[EditOp::new("add_component", Value::parse(&format!(r#"{{"componentId":"titleCard","start":{i},"duration":1,"params":{{"text":"x"}}}}"#)).unwrap())]).unwrap();
+        }
+        assert_eq!(d.blobs.len(), 1, "one copy for ten steps");
+        let held: usize = d.undo_stack.iter().map(|s| s.root.to_string().len()).sum();
+        assert!(held < payload.len(), "the ten steps together hold {held} bytes");
+        assert_eq!(uri(&d), Some(payload.len()), "the live project keeps its audio");
+        // undo and redo give the audio back whole
+        for _ in 0..3 {
+            d.undo(None).unwrap();
+            assert_eq!(uri(&d), Some(payload.len()));
+        }
+        d.redo().unwrap();
+        assert_eq!(uri(&d), Some(payload.len()));
+        assert_eq!(d.project().components().len(), 8);
+        // an edit that replaces the audio: the old one stays only while a step can bring it back
+        let mut root = d.project().root.clone();
+        root.get_mut("assets").and_then(Value::as_array_mut).unwrap()[0].get_mut("source").unwrap().set("dataUri", Value::str(&format!("data:audio/wav;base64,{}", "REVG".repeat(50_000))));
+        d.project_mut().root = root;
+        d.apply_edits(None, None, &[EditOp::new("add_component", Value::parse(r#"{"componentId":"titleCard","start":20,"duration":1,"params":{"text":"y"}}"#).unwrap())]).unwrap();
+        assert_eq!(d.blobs.len(), 2, "the old narration is still undoable, the new one is filed");
+        d.undo(None).unwrap();
+        assert_eq!(uri(&d), Some("data:audio/wav;base64,".len() + 200_000));
     }
 
     #[test]
