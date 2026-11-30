@@ -1059,3 +1059,24 @@ function drawShowpiece(ctx, W, H, time, prog, c, p, GA, opts) {
     ctx.restore();
   }
 }
+
+/* The same motion core for the scenes an agent writes itself (sw in a code
+   overlay), so a hand-made scene moves like the showpieces (sw.spring was
+   already there and is kept as it is). Never overwrite a toolkit name. */
+if (typeof SWDraw === 'object') Object.assign(SWDraw, Object.fromEntries(Object.entries({
+  /* The delay of the i-th part of a staggered entrance, in seconds (ms
+     apart, default 60): parts arrive one after another, not all at once. */
+  stagger: (i, ms) => i * ecN(ms, 60) / 1000,
+  /* A dropped ball's bounce, 0..1 → 0..1, settling at 1. */
+  bounce: t => spBounce(t),
+  /* The largest font size (up to px) at which text fits maxW px wide, in
+     weight and font: text that fits the frame instead of running off it. */
+  fit: (ctx, text, maxW, px, weight, font) => spFit(ctx, text, maxW, px, weight, font),
+  /* A number grouped and rounded for the language: number(5e9, 'tr') is
+     "5.000.000.000", number(0.5, 'tr', 1) is "0,5". */
+  number: (n, lang, decimals) => spNumber(n, lang, decimals),
+  /* Capitals for the language: upper('istanbul', 'tr') is "İSTANBUL". */
+  upper: (text, lang) => spUpper(text, lang),
+  /* A sentence in n lines of near-equal length (n 1 or 2). */
+  balance: (text, n) => spBalance(text, n)
+}).filter(([name]) => !(name in SWDraw))));

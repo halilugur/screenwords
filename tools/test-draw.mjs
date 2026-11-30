@@ -1113,8 +1113,8 @@ function pointOf(v, fx, fy) { return v && typeof v === 'object' && Number.isFini
 `;
   const warns = [];
   const page = vm.createContext({ console: { log() {}, error() {}, warn: (...a) => warns.push(a.map(String).join(' ')) }, Math, Map, Set, Array, Object, String, Number, JSON, isFinite, isNaN, parseFloat, parseInt, Path2D, DOMMatrix, Uint8ClampedArray });
-  vm.runInContext(host + all + '\n;globalThis.__page = { ids: Array.from(new Set([].concat(RENDERED_IDS, EXTRA_COMPONENT_IDS, SW_SCENE_IDS, SP_IDS))), draw: drawSharedComponents, sp: { spSpring, spNumber, spUpper, spWordTime, spAt, spBalance } };', page);
-  const { ids, draw, sp } = page.__page;
+  vm.runInContext(host + all + '\n;globalThis.__page = { ids: Array.from(new Set([].concat(RENDERED_IDS, EXTRA_COMPONENT_IDS, SW_SCENE_IDS, SP_IDS))), draw: drawSharedComponents, sp: { spSpring, spNumber, spUpper, spWordTime, spAt, spBalance }, kit: SWDraw };', page);
+  const { ids, draw, sp, kit } = page.__page;
   MockCtx.prototype.getTransform = function () { return new DOMMatrix(); };
   const paramSets = [
     {},
@@ -1151,6 +1151,9 @@ function pointOf(v, fx, fy) { return v && typeof v === 'object' && Number.isFini
     check('showpiece numbers: Turkish grouping', sp.spNumber(5000000000, 'tr', 0) === '5.000.000.000', sp.spNumber(5000000000, 'tr', 0));
     check('showpiece capitals: Turkish dotted İ', sp.spUpper('istanbul ılık', 'tr') === 'İSTANBUL ILIK', sp.spUpper('istanbul ılık', 'tr'));
     check('showpiece timing: a word id resolves to when it is spoken', sp.spAt({ words }, { start: 0 }, 'w2', 0) === 1 && sp.spAt({ words }, { start: 4 }, 'nope', 0.5) === 4.5);
+    check('toolkit: the motion core reaches code overlays without replacing sw.spring',
+      typeof kit.stagger === 'function' && kit.number(1234567, 'tr') === '1.234.567' && kit.upper('iğne', 'tr') === 'İĞNE'
+      && Math.abs(kit.spring(3) - 1) < 0.01 && kit.spring.toString().includes('freq'), kit.spring.toString().slice(0, 60));
     check('showpiece lines: two balanced lines', JSON.stringify(sp.spBalance('bir iki üç dört', 2)) === JSON.stringify(['bir iki', 'üç dört']));
   }
   // A code overlay's frame: word times, progress since a moment, and the
