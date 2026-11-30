@@ -958,6 +958,7 @@ pub fn render_video(project: &crate::project::Project, base: &std::path::Path, p
             .arg(&mp4)
             .arg("--fps")
             .arg(format!("{:.0}", project.settings().fps()))
+            .args(project.settings().export_loudness().map(|(lufs, peak)| vec!["--loudness".to_string(), lufs.to_string(), "--true-peak".to_string(), peak.to_string()]).unwrap_or_default())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
@@ -968,10 +969,13 @@ pub fn render_video(project: &crate::project::Project, base: &std::path::Path, p
             let _ = std::io::Read::read_to_string(&mut stderr, &mut text);
             text
         });
+        let mut report = None;
         if let Some(stdout) = child.stdout.take() {
             for line in std::io::BufRead::lines(std::io::BufReader::new(stdout)).map_while(Result::ok) {
                 if let Some((done, total)) = frames_written(&line) {
                     progress(done, total);
+                } else if let Some(measured) = line.strip_prefix("report ") {
+                    report = Value::parse(measured).ok();
                 }
             }
         }
@@ -990,6 +994,13 @@ pub fn render_video(project: &crate::project::Project, base: &std::path::Path, p
             "durationSeconds",
             Value::from_f64(project.settings().target_duration().map(|t| t.seconds()).unwrap_or(0.0)),
         );
+        // What the file holds, measured after it was written: no second
+        // look with ffprobe is needed to trust it.
+        for key in ["width", "height", "fps", "frames", "sound"] {
+            if let Some(v) = report.as_ref().and_then(|m| m.get(key)).filter(|v| !v.is_null()) {
+                r.set(key, v.clone());
+            }
+        }
         note_sound(&mut r, project, base);
         Ok(r)
     })();

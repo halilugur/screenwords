@@ -48,12 +48,19 @@ const maxFrames = Number(arg('max-frames', '0'));
 const quality = Math.max(50, Math.min(100, Number(arg('quality', '90'))));
 const encoderPick = arg('encoder', 'auto');
 const mode = arg('mode', 'auto');
+/* --loudness: the film's sound is brought to this integrated loudness
+   (LUFS) and kept under --true-peak (dBTP). Without it the sound is left
+   as the page made it. */
+const loudness = arg('loudness') === undefined ? null : Number(arg('loudness'));
+const truePeak = Number(arg('true-peak', '-1'));
 if (!htmlPath || !outPath || !(fps > 0)) {
-  console.error('usage: render-mp4.mjs --html FILE --out FILE [--fps 30] [--max-frames N] [--quality 90] [--encoder auto|hw|x264]');
+  console.error('usage: render-mp4.mjs --html FILE --out FILE [--fps 30] [--max-frames N] [--quality 90] [--encoder auto|hw|x264] [--loudness -14 --true-peak -1]');
   process.exit(2);
 }
 
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
+/* The gain (and limiter) the encoder applies to the sound; set once it is measured. */
+let level = null;
 const PORT = Number(process.env.CDP_PORT || 9360);
 const NICE = 10;
 const lower = pid => { try { setPriority(pid, NICE); } catch {} };
@@ -77,6 +84,36 @@ function hasHardwareEncoder() {
   });
 }
 
+/* How a sound file measures: integrated loudness (LUFS), true peak (dBTP)
+   and its silences of 0.8 s or more, in one ffmpeg pass. */
+function measureSound(path) {
+  return new Promise(res => {
+    const p = spawn(FFMPEG, ['-hide_banner', '-nostats', '-i', path, '-vn', '-af', 'ebur128=peak=true,silencedetect=noise=-45dB:d=0.8', '-f', 'null', '-'], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = '';
+    p.stderr.on('data', d => { err += d; });
+    p.on('error', () => res(null));
+    p.on('close', () => {
+      const summary = err.slice(err.lastIndexOf('Summary:'));
+      const lufs = Number((summary.match(/I:\s+(-?[\d.]+) LUFS/) || [])[1]);
+      const peak = Number((summary.match(/Peak:\s+(-?[\d.]+) dBFS/) || [])[1]);
+      const starts = [...err.matchAll(/silence_start: (-?[\d.]+)/g)].map(m => Number(m[1]));
+      const ends = [...err.matchAll(/silence_end: (-?[\d.]+)/g)].map(m => Number(m[1]));
+      const round = v => Math.round(v * 100) / 100;
+      res(Number.isFinite(lufs) ? { integratedLUFS: lufs, truePeakDBTP: peak, silences: starts.map((s, i) => ({ start: round(Math.max(0, s)), end: i < ends.length ? round(ends[i]) : null })) } : null);
+    });
+  });
+}
+
+/* The filter that brings a measured sound to the wanted loudness: a plain
+   gain, with a limiter only when that gain would push a peak past the
+   ceiling (the limiter works on samples, so it aims 0.3 dB under it). */
+function levelFilter(measured) {
+  const gain = loudness - measured.integratedLUFS;
+  const parts = [`volume=${gain.toFixed(2)}dB`];
+  if (measured.truePeakDBTP + gain > truePeak) parts.push(`alimiter=limit=${Math.pow(10, (truePeak - 0.3) / 20).toFixed(4)}:level=false:attack=3:release=60`);
+  return { gain, filter: parts.join(',') };
+}
+
 /* ffmpeg reads JPEG frames from stdin; the writer waits on the pipe so a
    slow encoder never piles frames up in memory. */
 function startEncoder(info, audioPath, hw, h264In, frames) {
@@ -98,6 +135,7 @@ function startEncoder(info, audioPath, hw, h264In, frames) {
   }
   if (!h264In) a.push('-pix_fmt', 'yuv420p');
   /* the video's own length, not -shortest: the narration is cut to it */
+  if (audioPath && level) a.push('-af', level.filter);
   if (audioPath) a.push('-c:a', 'aac', '-b:a', '192k', '-t', (frames / fps).toFixed(4));
   a.push('-movflags', '+faststart', outPath);
   const ff = spawn(FFMPEG, a, { stdio: ['pipe', 'ignore', 'pipe'] });
@@ -269,10 +307,19 @@ try {
     const comma = info.audio.indexOf(',');
     audioPath = join(tmp, 'narration.wav');
     writeFileSync(audioPath, Buffer.from(info.audio.slice(comma + 1), 'base64'));
+    const before = loudness === null ? null : await measureSound(audioPath);
+    if (before) level = levelFilter(before);
   }
+  /* What came out, measured from the file: `report {…}` on its own line. */
+  const report = async () => {
+    const sound = audioPath ? await measureSound(outPath) : null;
+    if (sound && level) sound.gainDB = Math.round(level.gain * 100) / 100;
+    console.log('report ' + JSON.stringify({ width: info.width, height: info.height, fps, frames, sound }));
+  };
 
   if (mode !== 'screenshot' && await renderFast(page, info, frames, audioPath, started)) {
     await verify(frames, !!audioPath);
+    await report();
     console.log(`done ${outPath} in ${((Date.now() - started) / 1000).toFixed(1)}s`);
     cleanup();
     process.exit(0);
@@ -296,6 +343,7 @@ try {
   page.ws.close();
   await enc.end();
   await verify(frames, !!audioPath);
+  await report();
   console.log(`done ${outPath} in ${((Date.now() - started) / 1000).toFixed(1)}s`);
   cleanup();
 } catch (e) {

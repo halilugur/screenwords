@@ -353,6 +353,16 @@ impl<'a> Settings<'a> {
         self.raw.and_then(|r| r.get("targetDuration")).and_then(RationalTime::from_json)
     }
 
+    /// The loudness (LUFS) and true-peak ceiling (dBTP) an export is brought
+    /// to, when the project asks for that (`loudness.normalizeOnExport`).
+    pub fn export_loudness(&self) -> Option<(f64, f64)> {
+        let loudness = self.raw.and_then(|r| r.get("loudness"))?;
+        if loudness.get("normalizeOnExport").and_then(Value::as_bool) != Some(true) {
+            return None;
+        }
+        Some((self.lufs(), loudness.get("truePeakDBTP").and_then(Value::as_f64).unwrap_or(-1.0)))
+    }
+
     pub fn lufs(&self) -> f64 {
         self.raw
             .and_then(|r| r.get("loudness"))
@@ -372,6 +382,15 @@ mod tests {
                    "frameRate": {"numerator": 30, "denominator": 1}},
       "tracks": [{"id": "trk_v", "kind": "video", "name": "Video", "clips": [], "components": [], "audioEvents": []}]
     }"#;
+
+    #[test]
+    fn an_export_is_levelled_only_when_the_project_asks_for_it() {
+        let with = |loudness: &str| Project::parse(&MINIMAL.replace(r#""settings": {"#, &format!(r#""settings": {{"loudness": {loudness}, "#))).unwrap();
+        assert_eq!(with(r#"{"integratedLUFS": -16, "normalizeOnExport": true, "truePeakDBTP": -1.5}"#).settings().export_loudness(), Some((-16.0, -1.5)));
+        assert_eq!(with(r#"{"integratedLUFS": -16, "normalizeOnExport": true}"#).settings().export_loudness(), Some((-16.0, -1.0)));
+        assert_eq!(with(r#"{"integratedLUFS": -16, "normalizeOnExport": false}"#).settings().export_loudness(), None);
+        assert_eq!(Project::parse(MINIMAL).unwrap().settings().export_loudness(), None, "a project that says nothing is left as mixed");
+    }
 
     #[test]
     fn parse_minimal() {
