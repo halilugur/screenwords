@@ -767,7 +767,11 @@ fn set_scenes(root: &mut Value, gen_id: &mut IdGen, fx: &mut SideEffects, args: 
         .and_then(Value::as_array)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| invalid("scenes".into(), "required: [{name, at, html, css?, lead?, z?}]"))?;
-    let shared_css = args.get("css").and_then(Value::as_str).unwrap_or("");
+    // One stylesheet, or several in order (a house style, then this film's own).
+    let shared_css = match args.get("css") {
+        Some(Value::Array(sheets)) => sheets.iter().filter_map(Value::as_str).collect::<Vec<_>>().concat(),
+        other => other.and_then(Value::as_str).unwrap_or("").to_string(),
+    };
     for track in tracks_mut(root).iter_mut() {
         if let Some(components) = track.get_mut("components").and_then(Value::as_array_mut) {
             components.retain(|c| !c.get("componentId").and_then(Value::as_str).unwrap_or("").starts_with("htmlOverlay_"));
@@ -3396,7 +3400,7 @@ mod tests {
             EditOp::new("add_music", Value::parse(r#"{"mood":"drive","seed":42}"#).unwrap()),
             EditOp::new("add_component", Value::parse(r#"{"componentId":"htmlOverlay_old","start":{"seconds":0},"end":{"seconds":2},"params":{"html":"<b>old</b>"}}"#).unwrap()),
         ]).unwrap();
-        let scenes = |lead: &str| EditOp::new("set_scenes", Value::parse(&format!(r#"{{"css":".s{{color:red}}","scenes":[
+        let scenes = |lead: &str| EditOp::new("set_scenes", Value::parse(&format!(r#"{{"css":[".s{{","color:red}}"],"scenes":[
             {{"name":"a","html":"<b>a</b>"}},
             {{"name":"b","at":"w6","html":"<b>b</b>","css":"b{{top:0}}","lead":{lead},"z":5}},
             {{"name":"c","at":"w12","html":"<b>c</b>"}}]}}"#)).unwrap());
