@@ -606,7 +606,7 @@ pub fn export_subtitles(p: &Project, args: &Value) -> Result<Value, EditError> {
     // windows are. Each stretch becomes as many cues as it needs to stay
     // within two lines of max_chars.
     let mut cues: Vec<(f64, f64, Vec<String>, Option<String>)> = Vec::new();
-    let mut stretch = |ws: &[&Value], cues: &mut Vec<(f64, f64, Vec<String>, Option<String>)>| {
+    let stretch = |ws: &[&Value], cues: &mut Vec<(f64, f64, Vec<String>, Option<String>)>| {
         let speaker = ws.first().and_then(|w| speaker_of(w));
         let timed_words: Vec<TimedWord> = ws.iter().map(|w| timed(w)).collect();
         for (s, e, lines) in split_cues(&timed_words, max_chars) {
