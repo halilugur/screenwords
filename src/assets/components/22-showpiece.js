@@ -1004,11 +1004,14 @@ function spVideoClip(ctx, W, H, time, c, p, GA, opts, u) {
   const frames = Array.isArray(p.frames) ? p.frames.filter(f => typeof f === 'string') : [];
   const fps = Math.max(1, ecN(p.fps, 24));
   const speed = ecN(p.speed, 1);
+  const fit = ecS(p.fit, 'cover'), zoom = ecN(p.zoom, 0.08), kenBurns = p.kenBurns !== false;
+  const focusX = ecN(p.focusX, 0.5), focusY = ecN(p.focusY, 0.5);
+  const dim = ecClamp(ecN(p.dim, 0), 0, 1), loop = !!p.loop;
   const t0 = spAt(opts, c, p.at != null ? p.at : p.atSeconds, 0);
   const el = time - t0;
   if (el < 0 || !frames.length) return;
   let i = Math.floor(el * fps * speed + 1e-6);
-  i = p.loop ? ((i % frames.length) + frames.length) % frames.length : Math.min(frames.length - 1, Math.max(0, i));
+  i = loop ? ((i % frames.length) + frames.length) % frames.length : Math.min(frames.length - 1, Math.max(0, i));
   /* Live playback asks for frames faster than the browser decodes them:
      load the next second ahead, and while frame i is not ready show the
      nearest earlier one that is (never a black box: that flashed). */
@@ -1026,17 +1029,15 @@ function spVideoClip(ctx, W, H, time, c, p, GA, opts, u) {
   ctx.clip();
   if (img) {
     const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
-    const fit = ecS(p.fit, 'cover');
     const sc = (fit === 'contain' ? Math.min(bw / iw, bh / ih) : Math.max(bw / iw, bh / ih));
     const dur = Math.max(0.1, ecN(c.end, t0 + 5) - t0);
-    const kb = p.kenBurns === false ? 1 : 1 + ecN(p.zoom, 0.08) * spInOut(el / dur);
+    const kb = kenBurns ? 1 + zoom * spInOut(el / dur) : 1;
     const dw = iw * sc * kb, dh = ih * sc * kb;
-    const fx = ecN(p.focusX, 0.5), fy = ecN(p.focusY, 0.5);
+    const fx = focusX, fy = focusY;
     ctx.drawImage(img, pos.x - dw * fx, pos.y - dh * fy, dw, dh);
   } else {
     ctx.fillStyle = '#000000'; ctx.fillRect(x, y, bw, bh);
   }
-  const dim = ecClamp(ecN(p.dim, 0), 0, 1);
   if (dim > 0) {
     /* darker toward the bottom, where captions and titles sit */
     const g = ctx.createLinearGradient(0, y, 0, y + bh);
