@@ -1106,7 +1106,7 @@ function check(name, ok, detail) {
 {
   const all = readdirSync(dir).filter(f => f.endsWith('.js')).sort().map(f => readFileSync(join(dir, f), 'utf8')).join('\n');
   const host = `const T = { accent: '#38BDF8', accent2: '#F59E0B', accentInk: '#04121F', ink: '#F8FAFC', paper: '#0B1220' };
-function getImage() { return null; }
+function getImage(src) { if (globalThis.__asked) globalThis.__asked.push(src); return (globalThis.__imgs && globalThis.__imgs[src]) || null; }
 function initialsOf(v) { return String(v || '').slice(0, 2).toUpperCase(); }
 function hash01(n) { const v = Math.sin(n * 12.9898) * 43758.5453; return v - Math.floor(v); }
 function pointOf(v, fx, fy) { return v && typeof v === 'object' && Number.isFinite(v.x) && Number.isFinite(v.y) ? { x: v.x, y: v.y } : { x: fx, y: fy }; }
@@ -1168,6 +1168,23 @@ function pointOf(v, fx, fy) { return v && typeof v === 'object' && Number.isFini
     check('frame helpers: the overlay ran cleanly', !warns.length && !bad.length && c.depth === 0, warns[0] || bad[0]);
     check('frame helpers: wordStart, since, backOut ends, hash, nested mix, easeOutCubic',
       JSON.stringify(out) === JSON.stringify([1, null, 0.5, 0, 0, 1, true, true, true, 'rgb(128,128,128)', true]), JSON.stringify(out));
+  }
+  // Footage in live playback: a frame the browser has not decoded yet must
+  // show the last decoded one (it drew a black box, and the clip flashed),
+  // and the next second of frames is asked for ahead of time.
+  {
+    const frames = Array.from({ length: 48 }, (_, i) => `media/k/f${i}.jpg`);
+    page.__imgs = { 'media/k/f2.jpg': { naturalWidth: 544, naturalHeight: 960 } };
+    page.__asked = [];
+    const c = new MockCtx(), drawn = [], fills = [];
+    c.drawImage = (img) => drawn.push(img);
+    const fr = c.fillRect.bind(c);
+    c.fillRect = (...a) => { fills.push(String(c.fillStyle)); return fr(...a); };
+    draw(c, 1080, 1920, 5 / 24 + 0.001, [{ id: 'v', componentId: 'videoClip', start: 0, end: 2, params: { frames, fps: 24 } }], {});
+    check('videoClip: an undecoded frame shows the last decoded one, not black',
+      drawn.length === 1 && drawn[0] === page.__imgs['media/k/f2.jpg'] && !fills.includes('#000000'), `${drawn.length} drawn, fills ${fills}`);
+    check('videoClip: the next second of frames is requested ahead', page.__asked.includes('media/k/f29.jpg'), page.__asked.slice(0, 5).join(' '));
+    page.__imgs = null; page.__asked = null;
   }
   // animate out: sink moves down, rise moves up
   for (const [out, down] of [['sink', true], ['rise', false]]) {

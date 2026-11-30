@@ -1009,7 +1009,12 @@ function spVideoClip(ctx, W, H, time, c, p, GA, opts, u) {
   if (el < 0 || !frames.length) return;
   let i = Math.floor(el * fps * speed + 1e-6);
   i = p.loop ? ((i % frames.length) + frames.length) % frames.length : Math.min(frames.length - 1, Math.max(0, i));
-  const img = getImage(frames[i]);
+  /* Live playback asks for frames faster than the browser decodes them:
+     load the next second ahead, and while frame i is not ready show the
+     nearest earlier one that is (never a black box: that flashed). */
+  for (let k = 1; k <= Math.ceil(fps); k++) getImage(frames[Math.min(frames.length - 1, i + k)]);
+  let img = getImage(frames[i]);
+  for (let k = i - 1; !img && k >= 0 && k >= i - 2 * fps; k--) img = getImage(frames[k]);
   /* the box: full frame unless width / height (0..1 of the frame) are given */
   const pos = ecXY(p, W, H, 0.5, 0.5);
   const bw = ecN(p.width, 1) * W, bh = ecN(p.height, ecN(p.width, 0) ? ecN(p.width, 1) * W * 9 / 16 / H : 1) * H;
