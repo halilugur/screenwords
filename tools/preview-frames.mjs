@@ -18,7 +18,11 @@
  *
  *   { width, height, duration, sheet, frames: [{ time, path, components:
  *     [{ id, componentId, box: {x, y, w, h} | null, cover, start, end,
- *        bleed, error? }] }] }
+ *        bleed, settled?: {x, y, w, h}, error? }] }] }
+ *
+ * settled is the same component's box 0.9 s later, when it is still on
+ * screen then: entrances overshoot (springs, pops, particles flying in),
+ * so leaving the frame is judged on the settled box.
  *
  * box is in 0-1 of the frame (it goes below 0 or above 1 where the component
  * leaves the frame); cover is the share of the frame its box takes.
@@ -45,6 +49,8 @@ if (!htmlPath || !outDir || !times.length) {
   process.exit(2);
 }
 const PORT = Number(process.env.CDP_PORT || 9361);
+/* How long after a moment a component counts as settled (see `settled`). */
+const SETTLE_S = 0.9;
 
 const tmp = mkdtempSync(join(tmpdir(), 'sw-preview-'));
 const children = [];
@@ -164,6 +170,19 @@ try {
     const shot = await page.send('Page.captureScreenshot', { format: 'png', clip });
     const file = join(outDir, `${name}-${String(Math.round(at * 1000)).padStart(6, '0')}.png`);
     writeFileSync(file, Buffer.from(shot.data, 'base64'));
+    /* The same components SETTLE_S later: a spring's overshoot, a pop-in or
+       particles flying in from outside cross the edge for a moment by design.
+       Where a component is still on screen then, that box (settled) is what
+       says whether it really leaves the frame. */
+    const later = Math.min(at + SETTLE_S, Math.max(0, info.duration - 0.001));
+    if (later > at + 0.05) {
+      await page.evaluate(`t = ${later.toFixed(5)}; safeDraw(); true`);
+      const settled = JSON.parse(await page.evaluate(`JSON.stringify(__measure(${later.toFixed(5)}))`));
+      for (const row of components) {
+        const s = settled.find(x => x.id === row.id);
+        if (s && s.box && row.end - later > 0.02) row.settled = s.box;
+      }
+    }
     frames.push({ time: Math.round(at * 1000) / 1000, path: file, components });
     shots.push({ png: shot.data, label: at.toFixed(2) + ' s' });
   }

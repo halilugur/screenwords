@@ -76,6 +76,10 @@ struct Seen {
     end: f64,
     /// `params.bleed`: it is meant to run to, or past, the frame's edge.
     bleed: bool,
+    /// Its box a moment later (tools/preview-frames.mjs SETTLE_S), when it is
+    /// still on screen: entrances overshoot by design, so the frame's edge is
+    /// judged on this box when there is one.
+    settled: Option<[f64; 4]>,
     error: Option<String>,
 }
 
@@ -92,6 +96,10 @@ fn seen_of(row: &Value) -> Seen {
         start: row.get("start").and_then(Value::as_f64).unwrap_or(0.0),
         end: row.get("end").and_then(Value::as_f64).unwrap_or(f64::MAX),
         bleed: row.get("bleed").and_then(Value::as_bool).unwrap_or(false),
+        settled: row.get("settled").map(|b| {
+            let n = |k: &str| b.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+            [n("x"), n("y"), n("w"), n("h")]
+        }),
         error: row.get("error").and_then(Value::as_str).map(str::to_string),
     }
 }
@@ -131,7 +139,7 @@ pub fn layout_notes(frames: &[Value]) -> (Vec<String>, Vec<String>) {
             if !is_placed(s) {
                 continue;
             }
-            match s.rect {
+            match s.settled.or(s.rect) {
                 // Where it sits against the edge is its design, not a slip.
                 Some(_) if s.bleed => {}
                 Some([x, y, w, h]) => {
@@ -613,6 +621,23 @@ mod tests {
         };
         assert!(layout_notes(&rows(true)).0.is_empty());
         assert_eq!(layout_notes(&rows(false)).0.len(), 2);
+        // A headline caught mid-pop (scaled 108 %, 4 % past each side) that
+        // sits inside the frame once settled is not reported; one that is
+        // still too wide when settled is.
+        let pop = |settled_w: f64| {
+            vec![frame(
+                3.5,
+                &format!(
+                    r#"[{{"id": "cmp_pop", "componentId": "heroTitle", "box": {{"x": -0.04, "y": 0.4, "w": 1.08, "h": 0.1}}, "cover": 0.1, "start": 0, "end": 5,
+                        "settled": {{"x": {x}, "y": 0.4, "w": {settled_w}, "h": 0.1}}}}]"#,
+                    x = (1.0 - settled_w) / 2.0
+                ),
+            )]
+        };
+        assert!(layout_notes(&pop(0.9)).0.is_empty(), "{:?}", layout_notes(&pop(0.9)).0);
+        let wide = layout_notes(&pop(1.1)).0;
+        assert_eq!(wide.len(), 1, "{wide:?}");
+        assert!(wide[0].contains("5% of the width past the left edge"), "{wide:?}");
         // The drawing only just started: blank is its entrance, not a fault.
         assert!(!problems.iter().any(|p| p.contains("cmp_c) painted nothing")), "{problems:?}");
     }
