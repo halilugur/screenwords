@@ -108,6 +108,8 @@ fn tool_properties(name: &str) -> &'static str {
         "preview_frames" => r#"{"times": {"type": "array", "items": {"type": "number"}, "description": "seconds on the timeline; omit to look once inside every distinct stretch of the film (at most 12)"}, "scale": {"type": "number", "description": "0.1-1 of the frame size; chosen to fit the sheet when omitted"}}"#,
         "import_image" => r#"{"page": {"type": "string", "description": "an http(s) page to screenshot"}, "url": {"type": "string", "description": "an image URL"}, "file": {"type": "string", "description": "a local image path"}, "name": {"type": "string", "description": "the file name to keep it under"}, "width": {"type": "number", "description": "page: viewport width, CSS px (default 1280)"}, "height": {"type": "number", "description": "page: viewport height (default 800)"}, "scale": {"type": "number", "description": "page: device pixels per CSS px, 1-3 (default 2)"}, "wait": {"type": "number", "description": "page: ms to wait after load (default 1200)"}, "full": {"type": "boolean", "description": "page: the whole page, not the first screen"}}"#,
         "undo" => r#"{"expectLabel": {"type": "string"}}"#,
+        "import_audio" => r#"{"file": {"type": "string", "description": "a local audio file (wav, m4a, mp3, flac, aiff…)"}, "role": {"type": "string", "enum": ["voice", "music", "sfx"], "description": "default voice"}, "start": {"type": "number", "description": "seconds on the timeline (default 0)"}, "gainDB": {"type": "number"}, "name": {"type": "string"}, "align": {"type": "boolean", "description": "voice: time the transcript's words to it (default true)"}, "language": {"type": "string"}, "model": {"type": "string", "description": "Whisper model for align (default base)"}}"#,
+        "align_transcript" => r#"{"assetId": {"type": "string", "description": "default: the audio on the Voice track"}, "language": {"type": "string", "description": "default: the transcript's language"}, "model": {"type": "string", "description": "Whisper model: tiny | base | small | medium | large-v3 (default base)"}, "words": {"type": "array", "description": "heard words [{text, start, end}] (seconds on the timeline) from another recognizer, instead of running Whisper", "items": {"type": "object"}}}"#,
         _ => "{}",
     }
 }
@@ -130,6 +132,8 @@ const TOOLS: &[ToolSpec] = &[
     ToolSpec { name: "render_video", description: "Render the project to MP4 next to it (<name>.mp4): every frame drawn deterministically at the project fps by headless Chrome, encoded by ffmpeg with the narration. Takes about the video's length or longer; one render at a time. Returns path, bytes, durationSeconds." },
     ToolSpec { name: "preview_frames", description: "LOOK at the film before rendering it: draws moments exactly as render_video would and returns sheet (one PNG with every moment side by side, each under its time — open it), frames [{time, path, components [{id, componentId, box}]}], problems (a component runs off the frame or sits against its edge — unless its params say bleed: true — painted nothing, or threw; read from the pixels each component really painted) and overlaps (two placed components covering each other). times? [seconds]; without it, one moment inside every distinct stretch of the film. A few seconds per call: check after every round of edits, fix, look again." },
     ToolSpec { name: "import_image", description: "Bring a picture into the project: page (an http(s) URL — a screenshot of the real page, width? x height? CSS px at scale? 2, full? for the whole page), url (an image URL) or file (a local image). Saved under media/ in the project; returns src (e.g. media/home.png) for imageOverlay {src} or, in a code overlay, sw.image(ctx, params.image, x, y, w, h, {radius, fit, focus, zoom})." },
+    ToolSpec { name: "import_audio", description: "Bring a recorded or generated sound into the film: file (any format ffmpeg reads; it is converted to 48 kHz mono WAV and embedded as a data URI), role voice | music | sfx (default voice), start? seconds, gainDB?, name?. A voice becomes the transcript's audio and, unless align is false, its words are timed to it (align_transcript); the film is lengthened to fit. Returns assetId, eventId, durationSeconds and the alignment." },
+    ToolSpec { name: "align_transcript", description: "Time the transcript's words to their audio: Whisper (the local `whisper` command, model? default base, language? default the transcript's) hears the voice, and its words — misspelled, split or merged as they may be — are aligned letter by letter onto the words you wrote, so captions and word anchors land on the voice. Or pass words [{text, start, end}] from another recognizer. Returns coverage (share of letters paired) and interpolatedWords." },
     ToolSpec { name: "undo", description: "One undo step; expectLabel? refuses unless the step has this label." },
     ToolSpec { name: "redo", description: "One redo step." },
 ];
@@ -998,6 +1002,16 @@ pub(crate) fn call_tool(server: &McpServer, doc: &mut Document, name: &str, args
             persist(server, doc);
             Ok(r)
         }
+        "import_audio" => {
+            let r = import_audio(doc, args)?;
+            persist(server, doc);
+            Ok(r)
+        }
+        "align_transcript" => {
+            let r = align_transcript(doc, args)?;
+            persist(server, doc);
+            Ok(r)
+        }
         "undo" => {
             let label = doc.undo(args.get("expectLabel").and_then(Value::as_str))?;
             persist(server, doc);
@@ -1453,6 +1467,228 @@ fn set_word_times(root: &mut Value, spans: &[(f64, f64)]) {
     }
 }
 
+fn bad(path: &str, message: impl Into<String>) -> EditError {
+    EditError::Validation { path: path.into(), message: message.into() }
+}
+
+fn arg_f64(args: &Value, key: &str) -> Option<f64> {
+    args.get(key).and_then(|x| x.as_f64().or_else(|| x.as_i64().map(|v| v as f64)))
+}
+
+fn temp_path(stem: &str, ext: &str) -> std::path::PathBuf {
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    std::env::temp_dir().join(format!("screenwords-{stem}-{}-{stamp}.{ext}", std::process::id()))
+}
+
+/// Any audio file as 16-bit PCM WAV bytes at 48 kHz mono (converted by
+/// ffmpeg unless it already is 16-bit PCM WAV).
+fn audio_file_as_wav(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    if crate::audio::decode_wav(&bytes).is_some() {
+        return Ok(bytes);
+    }
+    let out = temp_path("import", "wav");
+    let run = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-i"])
+        .arg(path)
+        .args(["-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le"])
+        .arg(&out)
+        .output();
+    let output = match run {
+        Ok(o) => o,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err("ffmpeg is needed to read this audio format (brew install ffmpeg)".into()),
+        Err(e) => return Err(format!("ffmpeg: {e}")),
+    };
+    let wav = std::fs::read(&out);
+    let _ = std::fs::remove_file(&out);
+    if !output.status.success() {
+        return Err(format!("ffmpeg could not read {}: {}", path.display(), String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    wav.map_err(|e| format!("ffmpeg wrote nothing: {e}"))
+}
+
+fn slug(text: &str) -> String {
+    let s: String = text.chars().filter_map(crate::align::fold_char).take(32).collect();
+    if s.is_empty() { "audio".into() } else { s }
+}
+
+/// import_audio: a sound file embedded as an asset and placed on its track.
+fn import_audio(doc: &mut Document, args: &Value) -> Result<Value, EditError> {
+    let file = args.get("file").and_then(Value::as_str).ok_or_else(|| bad("file", "required: a local audio file"))?;
+    let path = std::path::Path::new(file);
+    let role = args.get("role").and_then(Value::as_str).unwrap_or("voice");
+    if !["voice", "music", "sfx"].contains(&role) {
+        return Err(bad("role", format!("'{role}' is not a role (voice, music, sfx)")));
+    }
+    let start = arg_f64(args, "start").unwrap_or(0.0).max(0.0);
+    let gain = arg_f64(args, "gainDB").unwrap_or(0.0);
+    let wav = audio_file_as_wav(path).map_err(|m| bad("file", m))?;
+    let (samples, rate) = crate::audio::decode_wav(&wav).ok_or_else(|| bad("file", "the converted audio is not 16-bit PCM WAV"))?;
+    let duration = samples.len() as f64 / rate.max(1) as f64;
+    if duration < 0.05 {
+        return Err(bad("file", "the audio is empty"));
+    }
+    let name = args.get("name").and_then(Value::as_str).map(str::to_string)
+        .unwrap_or_else(|| path.file_stem().and_then(|s| s.to_str()).unwrap_or("audio").to_string());
+    let mut root = doc.project().root.clone();
+    let taken = |root: &Value, key: &str, id: &str| -> bool {
+        match key {
+            "asset" => root.get("assets").and_then(Value::as_array).map(|a| a.iter().any(|x| x.get("id").and_then(Value::as_str) == Some(id))).unwrap_or(false),
+            _ => root.get("tracks").and_then(Value::as_array).map(|ts| ts.iter().any(|t| t.get("audioEvents").and_then(Value::as_array).map(|es| es.iter().any(|e| e.get("id").and_then(Value::as_str) == Some(id))).unwrap_or(false))).unwrap_or(false),
+        }
+    };
+    let unique = |root: &Value, key: &str, base: String| -> String {
+        let mut id = base.clone();
+        let mut n = 2;
+        while taken(root, key, &id) {
+            id = format!("{base}_{n}");
+            n += 1;
+        }
+        id
+    };
+    let asset_id = unique(&root, "asset", format!("ast_{}", slug(&name)));
+    let event_id = unique(&root, "event", format!("aud_{}", slug(&name)));
+    let dur = crate::rational::RationalTime::from_seconds(duration, 1000).to_json();
+    let mut asset = Value::obj();
+    asset.set("id", Value::str(&asset_id));
+    asset.set("kind", Value::str("audio"));
+    asset.set("name", Value::str(&name));
+    asset.set("duration", dur.clone());
+    let mut source = Value::obj();
+    source.set("dataUri", Value::str(&format!("data:audio/wav;base64,{}", crate::render::base64_encode(&wav))));
+    asset.set("source", source);
+    let mut assets: Vec<Value> = root.get("assets").and_then(Value::as_array).map(|a| a.to_vec()).unwrap_or_default();
+    assets.push(asset);
+    root.set("assets", Value::Array(assets));
+    let zero = crate::rational::RationalTime::ZERO.to_json();
+    let mut event = Value::obj();
+    event.set("assetId", Value::str(&asset_id));
+    event.set("duration", dur);
+    event.set("fadeIn", zero.clone());
+    event.set("fadeOut", zero.clone());
+    event.set("gainDB", Value::from_f64(gain));
+    event.set("id", Value::str(&event_id));
+    event.set("loop", Value::Bool(false));
+    event.set("role", Value::str(role));
+    event.set("sourceStart", zero);
+    event.set("start", crate::rational::RationalTime::from_seconds(start, 1000).to_json());
+    {
+        let tracks = root.get_mut("tracks").and_then(Value::as_array_mut).ok_or_else(|| bad("project", "the project has no tracks"))?;
+        let idx = tracks.iter().position(|t| t.get("role").and_then(Value::as_str) == Some(role))
+            .or_else(|| tracks.iter().position(|t| t.get("kind").and_then(Value::as_str) == Some("audio")))
+            .ok_or_else(|| bad("project", "the project has no audio track"))?;
+        let mut events: Vec<Value> = tracks[idx].get("audioEvents").and_then(Value::as_array).map(|a| a.to_vec()).unwrap_or_default();
+        events.push(event);
+        tracks[idx].set("audioEvents", Value::Array(events));
+    }
+    if role == "voice" {
+        if let Some(t) = root.get_mut("transcripts").and_then(Value::as_array_mut).and_then(|ts| ts.first_mut()) {
+            t.set("assetId", Value::str(&asset_id));
+        }
+    }
+    let end = start + duration;
+    let current = root.get("settings").and_then(|s| s.get("targetDuration")).and_then(crate::rational::RationalTime::from_json).map(|r| r.seconds()).unwrap_or(0.0);
+    if let Some(settings) = root.get_mut("settings") {
+        settings.set("targetDuration", crate::rational::RationalTime::from_seconds(current.max(end), 1000).to_json());
+    }
+    doc.project_mut().root = root;
+    let mut r = Value::obj();
+    r.set("assetId", Value::str(&asset_id));
+    r.set("eventId", Value::str(&event_id));
+    r.set("role", Value::str(role));
+    r.set("durationSeconds", Value::from_f64((duration * 1000.0).round() / 1000.0));
+    r.set("bytes", Value::Int(wav.len() as i64));
+    let has_words = doc.project().transcripts().iter().any(|t| t.get("words").and_then(Value::as_array).map(|w| !w.is_empty()).unwrap_or(false));
+    if role == "voice" && has_words && args.get("align").and_then(Value::as_bool).unwrap_or(true) {
+        let mut a = Value::obj();
+        a.set("assetId", Value::str(&asset_id));
+        for k in ["language", "model"] {
+            if let Some(v) = args.get(k) {
+                a.set(k, v.clone());
+            }
+        }
+        match align_transcript(doc, &a) {
+            Ok(al) => r.set("alignment", al),
+            Err(e) => {
+                let mut al = Value::obj();
+                al.set("error", Value::str(&format!("{e}")));
+                r.set("alignment", al);
+            }
+        }
+    }
+    Ok(r)
+}
+
+/// align_transcript: the transcript's words timed to their audio.
+fn align_transcript(doc: &mut Document, args: &Value) -> Result<Value, EditError> {
+    let project = doc.project();
+    let script: Vec<String> = project
+        .transcripts()
+        .first()
+        .and_then(|t| t.get("words"))
+        .and_then(Value::as_array)
+        .map(|ws| ws.iter().filter_map(|w| w.get("text").and_then(Value::as_str).map(str::to_string)).collect())
+        .unwrap_or_default();
+    if script.is_empty() {
+        return Err(bad("transcript", "the project has no transcript words to time (author_transcript first)"));
+    }
+    let (heard, recognizer) = if let Some(given) = args.get("words").and_then(Value::as_array) {
+        let heard: Vec<crate::align::Heard> = given
+            .iter()
+            .filter_map(|w| Some((w.get("text").and_then(Value::as_str)?.to_string(), arg_f64(w, "start")?, arg_f64(w, "end")?)))
+            .collect();
+        if heard.is_empty() {
+            return Err(bad("words", "no {text, start, end} items"));
+        }
+        (heard, "given".to_string())
+    } else {
+        // The voice: the asset named, else the first event on the Voice track.
+        let voice_event = project.tracks().iter().flat_map(|t| t.audio_events().to_vec()).find(|e| {
+            e.get("role").and_then(Value::as_str) == Some("voice")
+                && args.get("assetId").and_then(Value::as_str).map_or(true, |id| e.get("assetId").and_then(Value::as_str) == Some(id))
+        });
+        let asset_id = args.get("assetId").and_then(Value::as_str).map(str::to_string)
+            .or_else(|| voice_event.as_ref().and_then(|e| e.get("assetId").and_then(Value::as_str).map(str::to_string)))
+            .ok_or_else(|| bad("assetId", "no voice audio in the project (import_audio or synthesize_speech first)"))?;
+        let offset = voice_event.as_ref().and_then(|e| e.get("start")).and_then(crate::rational::RationalTime::from_json).map(|r| r.seconds()).unwrap_or(0.0);
+        let uri = project.root.get("assets").and_then(Value::as_array)
+            .and_then(|a| a.iter().find(|x| x.get("id").and_then(Value::as_str) == Some(asset_id.as_str())))
+            .and_then(|a| a.get("source")).and_then(|s| s.get("dataUri")).and_then(Value::as_str)
+            .ok_or_else(|| bad("assetId", format!("asset '{asset_id}' has no embedded audio")))?;
+        let (_, bytes) = crate::audio::data_uri(uri).ok_or_else(|| bad("assetId", "the asset's data URI does not decode"))?;
+        let tmp = temp_path("align", "wav");
+        std::fs::write(&tmp, &bytes).map_err(|e| bad("assetId", format!("temp file: {e}")))?;
+        let language = args.get("language").and_then(Value::as_str).map(str::to_string)
+            .or_else(|| project.transcripts().first().and_then(|t| t.get("language")).and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_else(|| "en".into());
+        let model = args.get("model").and_then(Value::as_str).unwrap_or("base").to_string();
+        let heard = crate::align::run_whisper(&tmp, &language, &model);
+        let _ = std::fs::remove_file(&tmp);
+        let heard = heard.map_err(|m| bad("model", m))?;
+        if heard.is_empty() {
+            return Err(bad("assetId", "Whisper heard no words in the voice"));
+        }
+        (heard.into_iter().map(|(w, s, e)| (w, s + offset, e + offset)).collect(), format!("whisper {model}"))
+    };
+    let (spans, stats) = crate::align::align_words(&script, &heard);
+    let mut root = doc.project().root.clone();
+    set_word_times(&mut root, &spans);
+    let last = spans.last().map(|s| s.1).unwrap_or(0.0);
+    let current = root.get("settings").and_then(|s| s.get("targetDuration")).and_then(crate::rational::RationalTime::from_json).map(|r| r.seconds()).unwrap_or(0.0);
+    if let Some(settings) = root.get_mut("settings") {
+        settings.set("targetDuration", crate::rational::RationalTime::from_seconds(current.max(last + 0.3), 1000).to_json());
+    }
+    doc.project_mut().root = root;
+    let mut r = Value::obj();
+    r.set("words", Value::Int(spans.len() as i64));
+    r.set("recognizer", Value::str(&recognizer));
+    r.set("coverage", Value::from_f64((stats.coverage * 1000.0).round() / 1000.0));
+    r.set("interpolatedWords", Value::Int(stats.interpolated_words as i64));
+    r.set("firstWordStart", Value::from_f64((spans[0].0 * 1000.0).round() / 1000.0));
+    r.set("lastWordEnd", Value::from_f64((last * 1000.0).round() / 1000.0));
+    Ok(r)
+}
+
 fn persist(server: &McpServer, doc: &Document) {
     let Some(bundle) = &server.bundle_path else {
         return;
@@ -1653,6 +1889,90 @@ mod tests {
         let html = std::fs::read_to_string(&path).unwrap();
         assert!(html.contains("<canvas") && html.len() as i64 == out.get("bytes").and_then(Value::as_i64).unwrap());
         assert!(TOOLS.iter().any(|t| t.name == "render_video"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn authored(text: &str) -> (std::sync::Arc<McpServer>, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("sw-audio-{}-{}", std::process::id(), text.len()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let shared = std::sync::Arc::new(Mutex::new(Document::new(blank_project("Audio Test", true))));
+        let (server, _) = McpServer::new_shared(shared, Some(dir.clone()));
+        {
+            let mut doc = server.document.lock().unwrap();
+            let mut a = Value::obj();
+            a.set("text", Value::str(text));
+            a.set("language", Value::str("tr"));
+            call_tool(&server, &mut doc, "author_transcript", &a).unwrap();
+        }
+        (server, dir)
+    }
+
+    #[test]
+    fn import_audio_embeds_places_and_times_words_from_given_timings() {
+        // A 3 s voice recorded elsewhere (16-bit WAV, no conversion needed),
+        // timed with words a recognizer heard — one misheard ("tokun").
+        let (server, dir) = authored("Bunlara token deniyor.");
+        let samples: Vec<f32> = (0..72_000).map(|i| (i as f32 * 0.03).sin() * 0.3).collect();
+        let wav_path = dir.join("ses.wav");
+        std::fs::write(&wav_path, crate::tts::wav::wav_bytes(&samples, 24_000)).unwrap();
+        let mut doc = server.document.lock().unwrap();
+        let mut a = Value::obj();
+        a.set("file", Value::str(wav_path.to_str().unwrap()));
+        a.set("align", Value::Bool(false));
+        a.set("start", Value::from_f64(0.5));
+        let r = call_tool(&server, &mut doc, "import_audio", &a).unwrap();
+        let asset = r.get("assetId").and_then(Value::as_str).unwrap().to_string();
+        assert!((r.get("durationSeconds").and_then(Value::as_f64).unwrap() - 3.0).abs() < 0.01, "{r}");
+        let p = doc.project();
+        let voice = p.tracks().into_iter().find(|t| t.role() == Some("voice")).unwrap();
+        let ev = &voice.audio_events()[0];
+        assert_eq!(ev.get("assetId").and_then(Value::as_str), Some(asset.as_str()));
+        assert_eq!(crate::rational::RationalTime::from_json(ev.get("start").unwrap()).unwrap().seconds(), 0.5);
+        let uri = p.root.get("assets").and_then(Value::as_array).unwrap().iter()
+            .find(|x| x.get("id").and_then(Value::as_str) == Some(asset.as_str())).unwrap()
+            .get("source").and_then(|s| s.get("dataUri")).and_then(Value::as_str).unwrap().to_string();
+        assert!(uri.starts_with("data:audio/wav;base64,"));
+        assert_eq!(p.transcripts()[0].get("assetId").and_then(Value::as_str), Some(asset.as_str()));
+        drop(p);
+        let words = Value::parse(r#"{"words":[{"text":"Bunlara","start":0.6,"end":1.1},{"text":"tokun","start":1.2,"end":1.6},{"text":"deniyor.","start":1.7,"end":2.3}]}"#).unwrap();
+        let al = call_tool(&server, &mut doc, "align_transcript", &words).unwrap();
+        assert_eq!(al.get("recognizer").and_then(Value::as_str), Some("given"));
+        let t = reads::get_transcript(doc.project(), &Value::obj()).unwrap();
+        let text = t.get("transcript").and_then(Value::as_str).unwrap().to_string();
+        assert!(text.contains("1.200") && text.contains("token"), "token takes tokun's time: {text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_audio_reads_real_speech_and_whisper_times_it() {
+        // End to end on real speech: macOS `say` speaks a Turkish sentence
+        // into AIFF, ffmpeg converts it, Whisper hears it, the words we wrote
+        // get its times. Skipped where those tools are missing.
+        let have = |cmd: &str, arg: &str| std::process::Command::new(cmd).arg(arg).output().map(|o| o.status.success() || !o.stdout.is_empty() || !o.stderr.is_empty()).unwrap_or(false);
+        if !have("say", "-v?") || !have("ffmpeg", "-version") || !have("whisper", "--help") {
+            eprintln!("skipped: needs say, ffmpeg and whisper");
+            return;
+        }
+        let text = "Önce yazdığın metni küçük parçalara bölüyor. Sonra sıradaki parçayı tahmin ediyor.";
+        let (server, dir) = authored(text);
+        let aiff = dir.join("konusma.aiff");
+        let ok = std::process::Command::new("say").args(["-v", "Yelda", "-o"]).arg(&aiff).arg(text).status().map(|s| s.success()).unwrap_or(false);
+        if !ok {
+            eprintln!("skipped: no Turkish voice for say");
+            return;
+        }
+        let mut doc = server.document.lock().unwrap();
+        let mut a = Value::obj();
+        a.set("file", Value::str(aiff.to_str().unwrap()));
+        a.set("model", Value::str("base"));
+        let r = call_tool(&server, &mut doc, "import_audio", &a).unwrap();
+        let al = r.get("alignment").unwrap();
+        assert!(al.get("error").is_none(), "{al}");
+        assert!(al.get("coverage").and_then(Value::as_f64).unwrap() > 0.6, "{al}");
+        let dur = r.get("durationSeconds").and_then(Value::as_f64).unwrap();
+        let last = al.get("lastWordEnd").and_then(Value::as_f64).unwrap();
+        assert!(last > dur * 0.7 && last <= dur + 0.3, "words end near the audio's end: {last} of {dur}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

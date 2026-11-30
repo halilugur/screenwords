@@ -19,6 +19,7 @@
 //! - `json`, `regex`, `http(d)`, `inflate`, `zip` — the in-crate foundations
 //!   (JSON, a regex subset, HTTP/1.1 both ways, DEFLATE, ZIP).
 
+pub mod align;
 pub mod audio;
 pub mod catalog;
 pub mod edits;
