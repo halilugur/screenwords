@@ -347,6 +347,7 @@ fn apply_one(
                 "rename_speaker" => rename_speaker(root, &args)?,
                 "resolve_note" => resolve_note(root, &args)?,
                 "author_transcript" => author_transcript(root, &args)?,
+                "snap_cuts_to_beats" => snap_cuts_to_beats(root, fx, &args)?,
                 other => {
                     return Err(EditError::Unsupported {
                         path: "edits".into(),
@@ -662,6 +663,119 @@ pub fn project_for_format(project: &Project, format: &str) -> Result<Project, St
         }
     }
     Project::parse(&root.to_string()).map(|p| p.with_revision(project.revision)).map_err(|e| e.to_string())
+}
+
+/// `snap_cuts_to_beats {maxShift?}`: every scene change lands on the
+/// generated music's nearest beat. A cut stays anchored to its word; only
+/// its offset moves, by at most `maxShift` seconds (default half a beat, at
+/// most 0.35), and the
+/// scenes that meet there move together. A transition across a cut moves
+/// with it. Cuts further than that from a beat stay where they are.
+fn snap_cuts_to_beats(root: &mut Value, fx: &mut SideEffects, args: &Value) -> Result<(), EditError> {
+    let project = Project::parse(&root.to_string()).map_err(|e| EditError::Validation { path: "project".into(), message: e.to_string() })?;
+    // The grid: the first generated music bed's beats on the timeline.
+    let music = project
+        .tracks()
+        .iter()
+        .flat_map(|t| t.audio_events().to_vec())
+        .find(|e| e.get("role").and_then(Value::as_str) == Some("music"))
+        .ok_or_else(|| EditError::Validation { path: "music".into(), message: "no music in the film: add_music first".into() })?;
+    let asset_id = music.get("assetId").and_then(Value::as_str).unwrap_or("");
+    let synth = root
+        .get("assets")
+        .and_then(Value::as_array)
+        .and_then(|a| a.iter().find(|x| x.get("id").and_then(Value::as_str) == Some(asset_id)))
+        .and_then(|a| a.get("source"))
+        .and_then(|s| s.get("synth"))
+        .cloned();
+    let beat = synth
+        .as_ref()
+        .and_then(|s| crate::audio::beat_seconds(s.get("music").and_then(Value::as_str)?, s.get("seed").and_then(Value::as_i64)? as u32))
+        .ok_or_else(|| EditError::Validation { path: "music".into(), message: "the music's beat is known only for add_music beds".into() })?;
+    // Half a beat reaches a beat from anywhere; past 0.35 s a cut drifts
+    // visibly off its word, so slow music leaves some cuts where they are.
+    let max_shift = args.get("maxShift").and_then(Value::as_f64).unwrap_or((beat / 2.0 + 1e-6).min(0.35));
+    if !(0.0..=1.0).contains(&max_shift) {
+        return Err(EditError::Validation { path: "maxShift".into(), message: "seconds, 0 to 1".into() });
+    }
+    let secs = |v: Option<&Value>| v.and_then(|x| project.resolve_time(x).or_else(|| Project::anchor_offset(x))).map(|t| t.seconds()).unwrap_or(0.0);
+    let origin = secs(music.get("start")) - secs(music.get("sourceStart"));
+    let nearest = |t: f64| origin + ((t - origin) / beat).round() * beat;
+
+    // Scene changes: where a scene (Scenes track, an HTML scene, footage,
+    // a background) starts or ends, grouped by the moment they meet.
+    let is_transition = |c: &Value| crate::catalog::category_of(c.get("componentId").and_then(Value::as_str).unwrap_or("")) == Some("transition");
+    let film_end = crate::render::film_duration(&project);
+    let mut moves: Vec<(f64, f64)> = Vec::new(); // (cut time, shift)
+    for track in project.tracks() {
+        let on_scenes = track.role() == Some("scenes");
+        for c in track.components().iter().filter(|c| is_scene(on_scenes, c) && !is_transition(c)) {
+            let Some((start, end)) = project.component_window(c) else { continue };
+            for t in [Some(start.seconds()), end.map(|e| e.seconds())].into_iter().flatten() {
+                if t <= 0.05 || t >= film_end - 0.05 || moves.iter().any(|(m, _)| (m - t).abs() < 0.001) {
+                    continue;
+                }
+                moves.push((t, nearest(t) - t));
+            }
+        }
+    }
+    let (snapped, stayed): (Vec<(f64, f64)>, Vec<(f64, f64)>) = moves.into_iter().partition(|(_, d)| d.abs() <= max_shift);
+    let shift_of = |t: f64| snapped.iter().find(|(m, _)| (m - t).abs() < 0.001).map(|(_, d)| *d);
+    for track in tracks_mut(root).iter_mut() {
+        let on_scenes = track.get("role").and_then(Value::as_str) == Some("scenes");
+        let Some(components) = track.get_mut("components").and_then(Value::as_array_mut) else { continue };
+        for c in components.iter_mut() {
+            let Some((start, end)) = project.component_window(c) else { continue };
+            let (s, e) = (start.seconds(), end.map(|e| e.seconds()));
+            let (ds, de) = if is_transition(c) {
+                // A transition straddling a cut moves with it, whole.
+                let d = snapped.iter().find(|(m, _)| *m > s && e.map_or(false, |e| *m < e)).map(|(_, d)| *d);
+                (d, d)
+            } else if is_scene(on_scenes, c) {
+                (shift_of(s), e.and_then(shift_of))
+            } else {
+                (None, None)
+            };
+            let timing = c.get_mut("timing").expect("component timing");
+            for (key, d) in [("start", ds), ("end", de)] {
+                if let (Some(d), Some(spec)) = (d, timing.get_mut(key)) {
+                    shift_spec(spec, d);
+                }
+            }
+        }
+    }
+    let largest = snapped.iter().map(|(_, d)| d.abs()).fold(0.0, f64::max);
+    fx.warnings.push(format!(
+        "{} cuts now land on the music's beat ({:.2} s apart), the largest move {:.2} s{}",
+        snapped.len(),
+        beat,
+        largest,
+        if stayed.is_empty() { String::new() } else { format!("; {} cuts were further than {max_shift} s from a beat and stayed", stayed.len()) }
+    ));
+    Ok(())
+}
+
+/// Whether a component is a scene of its own (its start and end are scene
+/// changes): anything on the Scenes track, an HTML scene, footage, a
+/// background or a whole drawn scene.
+fn is_scene(on_scenes_track: bool, c: &Value) -> bool {
+    let id = c.get("componentId").and_then(Value::as_str).unwrap_or("");
+    on_scenes_track || id.starts_with("htmlOverlay_") || id == "videoClip" || matches!(crate::catalog::category_of(id), Some("background" | "scene"))
+}
+
+/// Moves a timing spec by `delta` seconds: a word anchor's offset, or an
+/// absolute time.
+fn shift_spec(spec: &mut Value, delta: f64) {
+    let anchored = Project::is_word_anchored(spec);
+    let target = if spec.get("anchor").is_some() { spec.get_mut("anchor").expect("checked") } else { spec };
+    if anchored {
+        let now = target.get("offset").and_then(Project::anchor_offset).map(|t| t.seconds()).unwrap_or(0.0);
+        target.set("offset", Value::from_f64(((now + delta) * 1000.0).round() / 1000.0));
+    } else if let Some(s) = target.get("seconds").and_then(Value::as_f64) {
+        target.set("seconds", Value::from_f64(((s + delta) * 1000.0).round() / 1000.0));
+    } else if let Some(t) = RationalTime::from_json(target) {
+        *target = RationalTime::from_seconds(t.seconds() + delta, 1000).to_json();
+    }
 }
 
 /// Components that play footage (import_video frames).
@@ -3032,6 +3146,40 @@ mod tests {
         assert!(project_for_format(d.project(), "3:2").is_err());
         let bad = EditOp::new("add_component", Value::parse(r#"{"componentId":"titleCard","start":0,"duration":1,"formats":{"21:9":{}}}"#).unwrap());
         assert!(d.apply_edits(None, None, &[bad]).is_err());
+    }
+
+    #[test]
+    fn scene_cuts_move_onto_the_music_beat_and_keep_their_words() {
+        let mut d = Document::new(crate::server::blank_project("Beat", true));
+        let snap = || EditOp::new("snap_cuts_to_beats", Value::obj());
+        d.apply_edits(None, None, &[EditOp::new("author_transcript", Value::parse(r#"{"text":"Bir iki üç dört beş altı yedi sekiz dokuz on on bir on iki on üç on dört on beş"}"#).unwrap())]).unwrap();
+        assert!(d.apply_edits(None, None, &[snap()]).is_err(), "no music, no grid");
+        d.apply_edits(None, None, &[
+            EditOp::new("add_music", Value::parse(r#"{"mood":"drive","seed":42}"#).unwrap()),
+            EditOp::new("add_component", Value::parse(r#"{"componentId":"htmlOverlay_a","start":{"seconds":0},"end":{"wordId":"w6","offset":-0.1},"params":{"html":"<b>a</b>"}}"#).unwrap()),
+            EditOp::new("add_component", Value::parse(r#"{"componentId":"htmlOverlay_b","start":{"wordId":"w6","offset":-0.1},"end":{"wordId":"w14"},"params":{"html":"<b>b</b>"}}"#).unwrap()),
+            EditOp::new("add_component", Value::parse(r#"{"componentId":"transitionIris","start":{"wordId":"w6","offset":-0.4},"end":{"wordId":"w6","offset":0.2}}"#).unwrap()),
+        ]).unwrap();
+        let window = |d: &Document, id: &str| {
+            let p = d.project();
+            let c = p.components().into_iter().find(|c| c.get("componentId").and_then(Value::as_str) == Some(id)).unwrap().clone();
+            let (s, e) = p.component_window(&c).unwrap();
+            (s.seconds(), e.unwrap().seconds(), c)
+        };
+        let (_, cut_before, _) = window(&d, "htmlOverlay_a");
+        let (iris_s, _, _) = window(&d, "transitionIris");
+        let r = d.apply_edits(None, None, &[snap()]).unwrap();
+        assert!(r.warnings.iter().any(|w| w.contains("land on the music's beat")), "{:?}", r.warnings);
+        let beat = crate::audio::beat_seconds("drive", 42).unwrap();
+        let (_, a_end, _) = window(&d, "htmlOverlay_a");
+        let (b_start, _, b) = window(&d, "htmlOverlay_b");
+        assert!((a_end - b_start).abs() < 1e-6, "the scenes still meet");
+        let k = b_start / beat;
+        assert!((k - k.round()).abs() < 1e-3, "the cut sits on a beat: {b_start} / {beat}");
+        assert!((b_start - cut_before).abs() <= beat / 2.0 + 1e-3);
+        assert_eq!(b.get("timing").and_then(|t| t.get("start")).and_then(|s| s.get("wordId")).and_then(Value::as_str), Some("w6"), "still anchored to its word");
+        let (iris_after, _, _) = window(&d, "transitionIris");
+        assert!(((iris_after - iris_s) - (b_start - cut_before)).abs() < 1e-6, "the transition moved with its cut");
     }
 
     #[test]

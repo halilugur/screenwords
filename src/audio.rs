@@ -221,6 +221,12 @@ impl Tune {
     }
 }
 
+/// Seconds between beats in the piece `mood` and `seed` make (four beats to
+/// a chord), so cuts can be put on them.
+pub fn beat_seconds(mood: &str, seed: u32) -> Option<f64> {
+    Tune::new(mood, seed).map(|t| (t.chord_seconds / 4.0) as f64)
+}
+
 /// `seconds` of music in `mood`, at [`RATE`]: quiet enough to sit under a
 /// voice, with no fades of its own (the mixer fades each event). `seed`
 /// chooses the piece — its key, pace, verse and bridge, and the pattern of
