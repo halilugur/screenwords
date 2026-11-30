@@ -1658,15 +1658,24 @@ function ecTransition(ctx, W, H, el, prog, id, p, GA, col, acc) {
     ctx.fillStyle = acc; ctx.fillRect(0, h - 8, W, 8);
 
   } else if (id === 'transitionIris') {
-    const rr = Math.min(W, H) * 0.7 * k;
-    ecAlpha(ctx, GA, 0.95);
+    /* A round aperture that closes on the frame's centre at the cut and
+       opens again: wide open (nothing covered) at both ends, shut at the
+       middle. It was the other way round, so the frame went black at the
+       start and end, and the hole was square. */
+    const R = Math.hypot(W / 2, H / 2) * 1.02;
+    const rr = R * (1 - k);
+    ecAlpha(ctx, GA, 1);
     ctx.fillStyle = dark;
-    ctx.fillRect(0, 0, W, H / 2 - rr); ctx.fillRect(0, H / 2 + rr, W, H / 2 - rr);
-    ctx.fillRect(0, H / 2 - rr, W / 2 - rr, rr * 2);
-    ctx.fillRect(W / 2 + rr, H / 2 - rr, W / 2 - rr, rr * 2);
-    ecAlpha(ctx, GA, 0.9);
-    ctx.strokeStyle = acc; ctx.lineWidth = 6;
-    ctx.beginPath(); ctx.arc(W / 2, H / 2, rr, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath();
+    ctx.rect(0, 0, W, H);
+    ctx.moveTo(W / 2 + rr, H / 2);
+    ctx.arc(W / 2, H / 2, Math.max(0, rr), 0, Math.PI * 2, true);
+    ctx.fill('evenodd');
+    if (rr > 2 && rr < R * 0.98) {
+      ecAlpha(ctx, GA, 0.9 * k);
+      ctx.strokeStyle = acc; ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.arc(W / 2, H / 2, rr, 0, Math.PI * 2); ctx.stroke();
+    }
 
   } else if (id === 'transitionBarnDoors') {
     const w = (W / 2) * k;

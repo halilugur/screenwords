@@ -1186,6 +1186,20 @@ function pointOf(v, fx, fy) { return v && typeof v === 'object' && Number.isFini
     check('videoClip: the next second of frames is requested ahead', page.__asked.includes('media/k/f29.jpg'), page.__asked.slice(0, 5).join(' '));
     page.__imgs = null; page.__asked = null;
   }
+  // An iris closes on the cut and opens after it: at the ends the aperture
+  // is as big as the frame (the picture shows), at the middle it is shut.
+  // It ran the other way, so every iris began and ended on a black frame.
+  {
+    const radius = at => {
+      const c = new MockCtx(); let r = null;
+      c.arc = (x, y, rr) => { if (r === null) r = rr; };
+      draw(c, 1080, 1920, at, [{ id: 'i', componentId: 'transitionIris', start: 0, end: 1, params: {} }], {});
+      return r;
+    };
+    const R = Math.hypot(540, 960);
+    check('transitionIris: open at the ends, shut at the cut', radius(0.02) > R * 0.9 && radius(0.98) > R * 0.9 && radius(0.5) < 5,
+      `${radius(0.02)} / ${radius(0.5)} / ${radius(0.98)}`);
+  }
   // animate out: sink moves down, rise moves up
   for (const [out, down] of [['sink', true], ['rise', false]]) {
     const c = new MockCtx(), ys = [];
