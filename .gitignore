@@ -34,3 +34,7 @@ examples/story/revision.json
 # Built by examples/tale/build.mjs
 examples/tale/project.json
 examples/tale/revision.json
+
+# Built by examples/son-isik/build.mjs
+examples/son-isik/project.json
+examples/son-isik/revision.json
