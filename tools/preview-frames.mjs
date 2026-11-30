@@ -20,10 +20,11 @@
  *     [{ id, componentId, box: {x, y, w, h} | null, cover, start, end,
  *        bleed, settled?: {x, y, w, h}, error? }], detail }] }
  *
- * detail is the share of the drawn frame (the canvas, so without the
- * captions) that has anything on it: the frame is cut into a grid and a
- * cell counts as empty when it is flat and the colour of the frame's own
- * background. A title alone on a plain backdrop scores low.
+ * detail is the share of the captured frame that has anything on it (HTML
+ * scenes included): the frame is cut into a grid and a cell counts as empty
+ * when it is flat and the colour of the frame's own background. A title
+ * alone on a plain backdrop scores low; the captions' thin band barely
+ * moves it.
  *
  * settled is the same component's box 0.9 s later, when it is still on
  * screen then: entrances overshoot (springs, pops, particles flying in),
@@ -137,10 +138,13 @@ const PAGE_MEASURE = `(() => {
   };
 })()`;
 
-/* In the page: how much of the drawn frame has something on it (0-1). */
-const PAGE_DETAIL = `(() => {
+/* In the page: how much of the captured frame (a PNG, base64) has
+   something on it (0-1). Measured on the screenshot, so HTML scenes count
+   as much as canvas drawing; the captions are a thin band and barely move
+   it. */
+const PAGE_DETAIL = `(async png => {
   try {
-    const src = document.getElementById('scene-canvas');
+    const src = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob());
     const GW = 27, GH = Math.max(1, Math.round(27 * src.height / src.width)), CS = 8;
     const c = new OffscreenCanvas(GW * CS, GH * CS), o = c.getContext('2d', { willReadFrequently: true });
     o.drawImage(src, 0, 0, GW * CS, GH * CS);
@@ -163,7 +167,7 @@ const PAGE_DETAIL = `(() => {
     const empty = cells.filter(q => q.sd < 5 && bg !== null && Math.abs(q.m - bg) < 9).length;
     return Math.round((1 - empty / cells.length) * 1000) / 1000;
   } catch (e) { return null; }
-})()`;
+})`;
 
 /* In the page: the captured frames side by side, each under its time. */
 const PAGE_SHEET = `(async shots => {
@@ -200,8 +204,8 @@ try {
       return true;
     })()`);
     const components = JSON.parse(await page.evaluate(`JSON.stringify(__measure(${at.toFixed(5)}))`));
-    const detail = JSON.parse(await page.evaluate(`JSON.stringify(${PAGE_DETAIL})`));
     const shot = await page.send('Page.captureScreenshot', { format: 'png', clip });
+    const detail = await page.evaluate(`(${PAGE_DETAIL})(${JSON.stringify(shot.data)})`);
     const file = join(outDir, `${name}-${String(Math.round(at * 1000)).padStart(6, '0')}.png`);
     writeFileSync(file, Buffer.from(shot.data, 'base64'));
     /* The same components SETTLE_S later: a spring's overshoot, a pop-in or
