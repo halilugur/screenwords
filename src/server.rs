@@ -18,9 +18,10 @@ use std::time::Duration;
 
 pub struct McpServer {
     pub document: std::sync::Arc<Mutex<Document>>,
-    /// When set, every committed change is written back to
-    /// `<bundle>/project.json` + `revision.json`, like the app.
-    pub bundle_path: Option<std::path::PathBuf>,
+    /// The project bundle on disk, shared with the editor: when set, every
+    /// committed change is written back to `<bundle>/project.json` +
+    /// `revision.json`, and open_project points both at another bundle.
+    pub place: Place,
     pub token: String,
     session_id: String,
 }
@@ -86,6 +87,72 @@ pub fn blank_project(name: &str, vertical: bool) -> Project {
     Project::parse(&root.to_string()).unwrap().with_revision(1)
 }
 
+/// Where the open project lives (its bundle folder), shared by the MCP
+/// server and the editor so switching projects moves both.
+pub type Place = Arc<Mutex<Option<std::path::PathBuf>>>;
+
+impl McpServer {
+    /// The open project's bundle folder, if it is on disk.
+    pub fn bundle(&self) -> Option<std::path::PathBuf> {
+        self.place.lock().unwrap().clone()
+    }
+}
+
+/// open_project: switches the editor and this server to another bundle
+/// (created blank with create: true), or, without a path, lists the
+/// bundles next to the open one.
+fn open_project(server: &McpServer, doc: &mut Document, args: &Value) -> Result<Value, EditError> {
+    let current = server.bundle();
+    let root = current.as_ref().and_then(|b| b.parent().map(std::path::Path::to_path_buf));
+    let Some(path) = args.get("path").and_then(Value::as_str) else {
+        let root = root.ok_or_else(|| bad("path", "no project is open on disk: give path"))?;
+        let mut found: Vec<Value> = std::fs::read_dir(&root)
+            .map_err(|e| bad("path", format!("{}: {e}", root.display())))?
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.join("project.json").is_file())
+            .map(|p| {
+                let mut o = Value::obj();
+                o.set("name", Value::str(&p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+                o.set("path", Value::str(&p.to_string_lossy()));
+                o.set("open", Value::Bool(current.as_deref() == Some(p.as_path())));
+                o
+            })
+            .collect();
+        found.sort_by(|a, b| a.get("name").and_then(Value::as_str).cmp(&b.get("name").and_then(Value::as_str)));
+        let mut r = Value::obj();
+        r.set("folder", Value::str(&root.to_string_lossy()));
+        r.set("projects", Value::Array(found));
+        return Ok(r);
+    };
+    let target = if std::path::Path::new(path).is_absolute() {
+        std::path::PathBuf::from(path)
+    } else {
+        root.ok_or_else(|| bad("path", "a relative path is resolved next to the open project, and none is open on disk: give an absolute path"))?.join(path)
+    };
+    if !target.join("project.json").is_file() {
+        if args.get("create").and_then(Value::as_bool) != Some(true) {
+            return Err(EditError::NotFound { path: "path".into(), message: format!("no project at {} (create: true makes a blank one)", target.display()) });
+        }
+        let vertical = args.get("format").and_then(Value::as_str) != Some("16:9");
+        create_bundle(&target, vertical).map_err(|m| bad("path", m))?;
+    }
+    let project = crate::project::load_bundle(&target).map_err(|m| bad("path", m))?;
+    *doc = Document::new(project);
+    *server.place.lock().unwrap() = Some(target.clone());
+    let mut r = project_summary(doc);
+    r.set("path", Value::str(&target.to_string_lossy()));
+    Ok(r)
+}
+
+/// Writes a blank project bundle (9:16 or 16:9) named after its folder.
+pub fn create_bundle(path: &std::path::Path, vertical: bool) -> Result<(), String> {
+    std::fs::create_dir_all(path).map_err(|e| format!("create {}: {e}", path.display()))?;
+    let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Blank".into());
+    std::fs::write(path.join("project.json"), blank_project(&name, vertical).to_json_string()).map_err(|e| format!("write project.json: {e}"))?;
+    std::fs::write(path.join("revision.json"), "{\"revision\":1}\n").map_err(|e| format!("write revision.json: {e}"))
+}
+
 struct ToolSpec {
     name: &'static str,
     description: &'static str,
@@ -110,6 +177,9 @@ fn tool_properties(name: &str) -> &'static str {
         "undo" => r#"{"expectLabel": {"type": "string"}}"#,
         "import_audio" => r#"{"file": {"type": "string", "description": "a local audio file (wav, m4a, mp3, flac, aiff…)"}, "role": {"type": "string", "enum": ["voice", "music", "sfx"], "description": "default voice"}, "start": {"type": "number", "description": "seconds on the timeline (default 0)"}, "gainDB": {"type": "number"}, "name": {"type": "string"}, "align": {"type": "boolean", "description": "voice: time the transcript's words to it (default true)"}, "language": {"type": "string"}, "model": {"type": "string", "description": "Whisper model for align (default base)"}}"#,
         "import_video" => r#"{"file": {"type": "string", "description": "a local video file (mp4, mov, webm…)"}, "name": {"type": "string"}, "fps": {"type": "number", "description": "frames kept per second (default 24)"}, "width": {"type": "number", "description": "frame width in px (default 1080)"}, "start": {"type": "number", "description": "seconds into the file (default 0)"}, "duration": {"type": "number", "description": "seconds to keep (default: to the end, at most 20)"}}"#,
+        "render_video" => r#"{"wait": {"type": "boolean", "description": "block until the MP4 is written instead of returning a task"}}"#,
+        "open_project" => r#"{"path": {"type": "string", "description": "a bundle folder, absolute or next to the open project"}, "create": {"type": "boolean", "description": "make a blank project there when there is none"}, "format": {"type": "string", "enum": ["9:16", "16:9"], "description": "for create (default 9:16)"}}"#,
+        "get_task" => r#"{"taskId": {"type": "string"}, "waitSeconds": {"type": "number", "description": "wait up to this long (≤ 60) for it to finish"}}"#,
         "align_transcript" => r#"{"assetId": {"type": "string", "description": "default: the audio on the Voice track"}, "language": {"type": "string", "description": "default: the transcript's language"}, "model": {"type": "string", "description": "Whisper model: tiny | base | small | medium | large-v3 (default base)"}, "words": {"type": "array", "description": "heard words [{text, start, end}] (seconds on the timeline) from another recognizer, instead of running Whisper", "items": {"type": "object"}}}"#,
         _ => "{}",
     }
@@ -130,7 +200,9 @@ const TOOLS: &[ToolSpec] = &[
     ToolSpec { name: "synthesize_speech", description: "On-device TTS (ONNX): speak the transcript (or text?) in lang, voice?, seed?, rate? (0.6 slow to 1.5 brisk; 1, the default, is calm narration for every voice — the text is spoken sentence by sentence with a breath after each, and captions are re-timed onto the voice; the result reports sentences, wordsPerMinute while speaking and pauseSeconds in total); writes a WAV asset into the bundle, places it on the Voice track and fits the project duration. English uses Phonon; Turkish uses Antalia-2 Mini (a male voice) when tts-models/antalia is staged, and Ahenk Cep (a female voice) when voice names one of its speaking styles (neutral, angry, calm, cheerful, empathetic, sad, surprised) or Antalia is not staged; a Supertonic voice overrides both; Supertonic 3 covers 31 languages with voices M1-M5 / F1-F5 (voices? {speakerId: voice} speaks a transcript authored with turns in one voice per speaker, levelled to one loudness; bed? calm | wonder | drive adds that music under the speech, as apply_edits add_music does): en ko ja ar bg cs da de el es et fi fr hi hr hu id it lt lv nl pl pt ro ru sk sl sv tr uk vi (anything else falls back to <na>)." },
     ToolSpec { name: "find_background", description: "Place a real photo behind the story as a full-frame, moving background. Providers: unsplash (Unsplash License, commercial use, no attribution required) or pexels; a query is searched with UNSPLASH_ACCESS_KEY / PEXELS_API_KEY in the environment. Or pass url (an image URL) or file (a local image path). The image is embedded as a data URI and animated: motion kenburns | zoomin | zoomout | panleft | panright | drift | parallax | ripple | pulse, atmosphere sheen | rain | snow | dust | embers | bokeh | rays | fog | none, grade dark | warm | cool | violet | green | light | none. Motion and atmosphere are inferred from the query when omitted." },
     ToolSpec { name: "export_html", description: "Write the self-contained HTML5 player next to the project (<name>.html): plays anywhere, narration embedded. Returns path, bytes, durationSeconds." },
-    ToolSpec { name: "render_video", description: "Render the project to MP4 next to it (<name>.mp4): every frame drawn deterministically at the project fps by headless Chrome, encoded by ffmpeg with the narration. Takes about the video's length or longer; one render at a time. Returns path, bytes, durationSeconds." },
+    ToolSpec { name: "render_video", description: "Render the project to MP4 next to it (<name>.mp4): every frame drawn deterministically at the project fps by headless Chrome, encoded by ffmpeg with the narration. Runs in the background: returns a task at once ({taskId, status: working, pollIntervalMs}); get_task {taskId, waitSeconds?} reports progress (frames done / total) and, when completed, the result (path, bytes, durationSeconds). One render at a time; wait: true blocks until it is done instead." },
+    ToolSpec { name: "open_project", description: "Switch the editor (and every tool) to another project bundle: path (a folder with project.json; a bare name is looked up next to the open project), create: true makes a blank one there (format 9:16 default, or 16:9). Without path: the projects next to the open one, the open one marked. The editor page follows on its own." },
+    ToolSpec { name: "get_task", description: "A background task (render_video starts one): {taskId, waitSeconds? (≤ 60, wait for it to finish first)} returns status working | completed | failed, progress {done, total, percent}, elapsedSeconds, and result or error once done. Without taskId: every recent task." },
     ToolSpec { name: "preview_frames", description: "LOOK at the film before rendering it: draws moments exactly as render_video would and returns sheet (one PNG with every moment side by side, each under its time — open it), frames [{time, path, detail, components [{id, componentId, box}]}], problems (a component runs off the frame or sits against its edge — unless its params say bleed: true — painted nothing, or threw; read from the pixels each component really painted) overlaps (two placed components covering each other) and sparse (frames that are mostly bare backdrop: detail, the share of the drawn frame with anything on it, below 22 % — add a picture made for the topic or a bigger visual). times? [seconds]; without it, one moment inside every distinct stretch of the film. A few seconds per call: check after every round of edits, fix, look again." },
     ToolSpec { name: "import_image", description: "Bring a picture into the project: page (an http(s) URL — a screenshot of the real page, width? x height? CSS px at scale? 2, full? for the whole page), url (an image URL) or file (a local image). Saved under media/ in the project; returns src (e.g. media/home.png) for imageOverlay {src} or, in a code overlay, sw.image(ctx, params.image, x, y, w, h, {radius, fit, focus, zoom})." },
     ToolSpec { name: "import_audio", description: "Bring a recorded or generated sound into the film: file (any format ffmpeg reads; it is converted to 48 kHz mono WAV and embedded as a data URI), role voice | music | sfx (default voice), start? seconds, gainDB?, name?. A voice becomes the transcript's audio and, unless align is false, its words are timed to it (align_transcript); the film is lengthened to fit. Returns assetId, eventId, durationSeconds and the alignment." },
@@ -190,7 +262,7 @@ impl McpServer {
         let session_id = format!("sess-{:016x}", seed);
         let server = Arc::new(McpServer {
             document,
-            bundle_path,
+            place: Arc::new(Mutex::new(bundle_path)),
             token: fixed.unwrap_or(token),
             session_id,
         });
@@ -400,6 +472,15 @@ pub fn handle_mcp(server: &Arc<McpServer>, request: &Request) -> Response {
         "ping" => Response::json(200, rpc_ok(&id, Value::obj())),
         "notifications/initialized" | "notifications/cancelled" => Response::json(202, String::new()),
         "tools/list" => Response::json(200, rpc_ok(&id, tools_list_result())),
+        "tasks/get" => match params.get("taskId").and_then(Value::as_str).and_then(crate::tasks::get) {
+            Some(task) => Response::json(200, rpc_ok(&id, task)),
+            None => Response::json(200, rpc_error(&id, -32602, "unknown taskId")),
+        },
+        "tasks/list" => {
+            let mut r = Value::obj();
+            r.set("tasks", crate::tasks::list());
+            Response::json(200, rpc_ok(&id, r))
+        }
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("").to_string();
             let arguments = params.get("arguments").cloned().unwrap_or_else(Value::obj);
@@ -489,8 +570,14 @@ pub fn tools_list_result() -> Value {
         .collect();
     let mut result = Value::obj();
     result.set("tools", Value::Array(tools));
+    // MCP 2026-07-28 caching: the list is the same for every caller and
+    // changes only with the binary, so a client may keep it for an hour.
+    result.set("ttlMs", Value::Int(TOOLS_TTL_MS));
+    result.set("cacheScope", Value::str("public"));
     result
 }
+
+const TOOLS_TTL_MS: i64 = 3_600_000;
 
 pub(crate) fn call_tool(server: &McpServer, doc: &mut Document, name: &str, args: &Value) -> Result<Value, EditError> {
     match name {
@@ -505,22 +592,40 @@ pub(crate) fn call_tool(server: &McpServer, doc: &mut Document, name: &str, args
         "export_subtitles" => reads::export_subtitles(doc.project(), args),
         "get_history" => Ok(reads::get_history(doc, args.get("limit").and_then(Value::as_i64).map(|l| l as usize))),
         "export_html" | "render_video" => {
-            let Some(base) = server.bundle_path.clone() else {
+            let Some(base) = server.bundle() else {
                 return Err(EditError::Validation {
                     path: "project".into(),
                     message: "exporting needs an on-disk project (screenwords app or screenwords mcp <bundle>)".into(),
                 });
             };
             let project = doc.project().clone();
-            let out = if name == "export_html" {
-                crate::ui::export_player(&project, &base)
-            } else {
-                crate::ui::render_video(&project, &base)
-            };
-            out.map_err(|message| EditError::Validation { path: "project".into(), message })
+            if name == "export_html" {
+                return crate::ui::export_player(&project, &base).map_err(|message| EditError::Validation { path: "project".into(), message });
+            }
+            if args.get("wait").and_then(Value::as_bool) == Some(true) {
+                return crate::ui::render_video(&project, &base, &|_, _| {}).map_err(|message| EditError::Validation { path: "project".into(), message });
+            }
+            if let Some(id) = crate::tasks::running("render_video") {
+                return Err(EditError::Validation { path: "project".into(), message: format!("a render is already running: get_task {{taskId: \"{id}\"}}") });
+            }
+            let id = crate::tasks::spawn("render_video", move |progress| crate::ui::render_video(&project, &base, progress));
+            Ok(crate::tasks::get(&id).unwrap_or_else(Value::obj))
         }
+        "open_project" => open_project(server, doc, args),
+        "get_task" => match args.get("taskId").and_then(Value::as_str) {
+            None => {
+                let mut r = Value::obj();
+                r.set("tasks", crate::tasks::list());
+                Ok(r)
+            }
+            Some(id) => {
+                let wait = args.get("waitSeconds").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 60.0);
+                crate::tasks::wait(id, std::time::Duration::from_secs_f64(wait))
+                    .ok_or_else(|| EditError::NotFound { path: "taskId".into(), message: format!("no task '{id}' (get_task without taskId lists them)") })
+            }
+        },
         "preview_frames" | "import_image" => {
-            let Some(base) = server.bundle_path.clone() else {
+            let Some(base) = server.bundle() else {
                 return Err(EditError::Validation {
                     path: "project".into(),
                     message: "this needs an on-disk project (screenwords app <project>)".into(),
@@ -696,7 +801,7 @@ pub(crate) fn call_tool(server: &McpServer, doc: &mut Document, name: &str, args
                 None => crate::tts::synthesize_timed(&lang, &text, &voice, seed, pace),
             }
             .map_err(|e| EditError::Validation { path: "lang".into(), message: format!("tts failed: {e}") })?;
-            if server.bundle_path.is_none() {
+            if server.bundle().is_none() {
                 return Err(EditError::Validation {
                     path: "lang".into(),
                     message: "speech needs an on-disk project (screenwords app)".into(),
@@ -1031,7 +1136,7 @@ pub(crate) fn call_tool(server: &McpServer, doc: &mut Document, name: &str, args
             Ok(r)
         }
         "import_video" => {
-            let Some(base) = server.bundle_path.clone() else {
+            let Some(base) = server.bundle() else {
                 return Err(bad("project", "this needs an on-disk project (screenwords app <project>)"));
             };
             import_video(&base, args)
@@ -1821,7 +1926,7 @@ fn align_transcript(doc: &mut Document, args: &Value) -> Result<Value, EditError
 }
 
 fn persist(server: &McpServer, doc: &Document) {
-    let Some(bundle) = &server.bundle_path else {
+    let Some(bundle) = server.bundle() else {
         return;
     };
     let _ = std::fs::write(bundle.join("project.json"), doc.project().to_json_string());
@@ -2073,6 +2178,35 @@ mod tests {
         let text = t.get("transcript").and_then(Value::as_str).unwrap().to_string();
         assert!(text.contains("1.200") && text.contains("token"), "token takes tokun's time: {text}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn open_project_switches_lists_and_creates_bundles() {
+        let root = std::env::temp_dir().join(format!("sw-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        create_bundle(&root.join("gun01"), true).unwrap();
+        let shared = std::sync::Arc::new(Mutex::new(Document::new(crate::project::load_bundle(&root.join("gun01")).unwrap())));
+        let (server, _) = McpServer::new_shared(shared, Some(root.join("gun01")));
+        let mut doc = server.document.lock().unwrap();
+        let mut a = Value::obj();
+        a.set("path", Value::str("gun02"));
+        let err = call_tool(&server, &mut doc, "open_project", &a).unwrap_err();
+        assert!(err.message().contains("create: true"), "{}", err.message());
+        a.set("create", Value::Bool(true));
+        a.set("format", Value::str("16:9"));
+        let r = call_tool(&server, &mut doc, "open_project", &a).unwrap();
+        assert_eq!(r.get("name").and_then(Value::as_str), Some("gun02"));
+        assert_eq!(r.get("width").and_then(Value::as_i64), Some(1920));
+        assert_eq!(server.bundle(), Some(root.join("gun02")));
+        let list = call_tool(&server, &mut doc, "open_project", &Value::obj()).unwrap();
+        let names: Vec<(String, bool)> = list.get("projects").and_then(Value::as_array).unwrap().iter()
+            .map(|p| (p.get("name").and_then(Value::as_str).unwrap().to_string(), p.get("open").and_then(Value::as_bool).unwrap()))
+            .collect();
+        assert_eq!(names, vec![("gun01".to_string(), false), ("gun02".to_string(), true)]);
+        let tools = tools_list_result();
+        assert_eq!(tools.get("cacheScope").and_then(Value::as_str), Some("public"));
+        assert!(tools.get("ttlMs").and_then(Value::as_i64).unwrap() > 0);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

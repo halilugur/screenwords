@@ -223,7 +223,7 @@ async function renderFast(page, info, frames, audioPath, started) {
       i = r.next + 1;
     } else i = r.next;
     await flush();
-    if (i - shown >= 300 || i === frames) {
+    if (i - shown >= 90 || i === frames) {
       shown = i;
       const s = (Date.now() - started) / 1000;
       console.log(`frame ${i}/${frames} (${(i / s).toFixed(1)} fps, ${snaps} overlay snapshots)`);
@@ -288,7 +288,7 @@ try {
     await page.evaluate(`t = ${(i / fps).toFixed(5)}; safeDraw();`);
     const shot = await page.send('Page.captureScreenshot', { format: 'jpeg', quality, optimizeForSpeed: true, clip });
     await enc.write(Buffer.from(shot.data, 'base64'));
-    if ((i + 1) % 150 === 0 || i + 1 === frames) {
+    if ((i + 1) % 60 === 0 || i + 1 === frames) {
       const s = (Date.now() - started) / 1000;
       console.log(`frame ${i + 1}/${frames} (${((i + 1) / s).toFixed(1)} fps)`);
     }

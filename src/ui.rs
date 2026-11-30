@@ -15,8 +15,14 @@ use std::sync::Mutex;
 
 pub struct Ui {
     pub document: std::sync::Arc<Mutex<Document>>,
-    /// The loaded project path (for display).
-    pub project_path: String,
+    /// The open project's bundle folder, shared with the MCP server.
+    pub place: crate::server::Place,
+}
+
+impl Ui {
+    fn base(&self) -> Option<std::path::PathBuf> {
+        self.place.lock().unwrap().clone()
+    }
 }
 
 /// HEAD is served by running the GET route and returning its headers with the
@@ -53,10 +59,10 @@ fn route(ui: &Ui, request: &Request) -> Response {
         ("GET", "/") => Response::html(page_html()),
         ("GET", "/preview") => {
             let p = ui.document.lock().unwrap().project().clone();
-            Response::html(&crate::render::render_html_in(&p, project_base(&ui.project_path).as_deref()))
+            Response::html(&crate::render::render_html_in(&p, ui.base().as_deref()))
         }
         ("GET", "/api/audio") => {
-            let base = project_base(&ui.project_path);
+            let base = ui.base();
             // The film's track as the export hears it: narration plus any
             // music and effects.
             let sound = {
@@ -90,11 +96,11 @@ fn route(ui: &Ui, request: &Request) -> Response {
             r.extra_headers.push(("Cache-Control".into(), "no-store".into()));
             r
         }
-        ("GET", path) if path.starts_with("/media/") => serve_media(&ui.project_path, path),
+        ("GET", path) if path.starts_with("/media/") => serve_media(ui.base(), path),
         ("GET", "/api/summary") => {
             let doc = ui.document.lock().unwrap();
             let mut r = project_summary(&doc);
-            r.set("path", Value::str(&ui.project_path));
+            r.set("path", Value::str(&ui.base().map(|b| b.to_string_lossy().into_owned()).unwrap_or_default()));
             r.set(
                 "theme",
                 doc.project()
@@ -107,7 +113,7 @@ fn route(ui: &Ui, request: &Request) -> Response {
             );
             // The last MP4 the render button wrote, so the editor can offer it
             // for download without guessing.
-            if let Some(base) = project_base(&ui.project_path) {
+            if let Some(base) = ui.base() {
                 let name = format!("{}.mp4", slug(doc.project().name()));
                 let path = base.join(&name);
                 if let Ok(meta) = std::fs::metadata(&path) {
@@ -342,7 +348,7 @@ fn route(ui: &Ui, request: &Request) -> Response {
         ("POST", "/api/export") => {
             // The deliverable: the same self-contained player `screenwords
             // render` writes, saved next to the project so it can be shipped.
-            let Some(base) = project_base(&ui.project_path) else {
+            let Some(base) = ui.base() else {
                 return Response::json(
                     400,
                     json_error("badRequest", "the video needs an on-disk project (screenwords app)"),
@@ -357,14 +363,14 @@ fn route(ui: &Ui, request: &Request) -> Response {
         ("POST", "/api/render-mp4") => {
             // A real render: headless Chrome draws every frame at i/fps, ffmpeg
             // encodes, and the narration embedded in the page is muxed in.
-            let Some(base) = project_base(&ui.project_path) else {
+            let Some(base) = ui.base() else {
                 return Response::json(
                     400,
                     json_error("badRequest", "rendering needs an on-disk project (screenwords app)"),
                 );
             };
             let project = ui.document.lock().unwrap().project().clone();
-            let result = render_video(&project, &base);
+            let result = render_video(&project, &base, &|_, _| {});
             match result {
                 Ok(v) => Response::json(200, v.to_string_pretty(false)),
                 Err(message) => Response::json(400, json_error("renderFailed", &message)),
@@ -372,7 +378,7 @@ fn route(ui: &Ui, request: &Request) -> Response {
         }
         ("GET", "/video") => {
             // The rendered MP4, inline to play or attachment to save.
-            let Some(base) = project_base(&ui.project_path) else {
+            let Some(base) = ui.base() else {
                 return Response::text(404, "no project on disk");
             };
             let slug_name = slug(ui.document.lock().unwrap().project().name());
@@ -395,7 +401,7 @@ fn route(ui: &Ui, request: &Request) -> Response {
         ("GET", "/render") => {
             // Serve the file the Create video button wrote — exactly the bytes
             // that were saved, not a fresh in-memory render.
-            let Some(base) = project_base(&ui.project_path) else {
+            let Some(base) = ui.base() else {
                 return Response::text(404, "no project on disk");
             };
             let slug_name = slug(ui.document.lock().unwrap().project().name());
@@ -469,7 +475,7 @@ fn route(ui: &Ui, request: &Request) -> Response {
             edit_args.set("label", Value::str("set frame"));
             edit_args.set("edits", Value::Array(vec![op]));
 
-            let Some(base) = project_base(&ui.project_path) else {
+            let Some(base) = ui.base() else {
                 return Response::json(
                     400,
                     json_error("badRequest", "a frame needs an on-disk project (screenwords app)"),
@@ -531,7 +537,7 @@ fn route(ui: &Ui, request: &Request) -> Response {
                     }
                 }
             };
-            let Some(base) = project_base(&ui.project_path) else {
+            let Some(base) = ui.base() else {
                 return Response::json(
                     400,
                     json_error("badRequest", "narration needs an on-disk project (screenwords app)"),
@@ -668,7 +674,7 @@ fn route(ui: &Ui, request: &Request) -> Response {
                 Ok(v) => v,
                 Err(e) => return Response::json(400, json_error("badRequest", &format!("bad JSON: {e}"))),
             };
-            let base = project_base(&ui.project_path).filter(|p| !p.as_os_str().is_empty() && p.exists());
+            let base = ui.base().filter(|p| !p.as_os_str().is_empty() && p.exists());
             let (server, _) = McpServer::new_shared(ui.document.clone(), base);
             let result = {
                 let mut doc = ui.document.lock().unwrap();
@@ -720,7 +726,7 @@ fn route(ui: &Ui, request: &Request) -> Response {
                     json_error("validationFailed", "give {tool, arguments} or {edits: [...]}"),
                 );
             };
-            let base = project_base(&ui.project_path).filter(|p| !p.as_os_str().is_empty() && p.exists());
+            let base = ui.base().filter(|p| !p.as_os_str().is_empty() && p.exists());
             let (server, _) = McpServer::new_shared(ui.document.clone(), base);
             let result = {
                 let mut doc = ui.document.lock().unwrap();
@@ -764,7 +770,7 @@ fn route(ui: &Ui, request: &Request) -> Response {
                     Err(e) => return Response::json(400, json_error("badRequest", &format!("bad JSON: {e}"))),
                 }
             };
-            let base = project_base(&ui.project_path).filter(|p| !p.as_os_str().is_empty() && p.exists());
+            let base = ui.base().filter(|p| !p.as_os_str().is_empty() && p.exists());
             let (server, _) = McpServer::new_shared(ui.document.clone(), base);
             let result = {
                 let mut doc = ui.document.lock().unwrap();
@@ -784,7 +790,7 @@ fn route(ui: &Ui, request: &Request) -> Response {
             }
         }
         ("POST", "/api/redo") => {
-            let base = project_base(&ui.project_path).filter(|p| !p.as_os_str().is_empty() && p.exists());
+            let base = ui.base().filter(|p| !p.as_os_str().is_empty() && p.exists());
             let (server, _) = McpServer::new_shared(ui.document.clone(), base);
             let result = {
                 let mut doc = ui.document.lock().unwrap();
@@ -898,7 +904,9 @@ fn note_sound(result: &mut Value, project: &crate::project::Project, base: &std:
 /// draws every frame at i/fps and streams it to ffmpeg (the hardware encoder
 /// where there is one), and the narration embedded in the page is muxed in.
 /// One render at a time.
-pub fn render_video(project: &crate::project::Project, base: &std::path::Path) -> Result<Value, String> {
+/// Renders the project to `<slug>.mp4` in `base`, calling `progress(frame,
+/// frames)` as the render script reports frames written.
+pub fn render_video(project: &crate::project::Project, base: &std::path::Path, progress: &dyn Fn(u64, u64)) -> Result<Value, String> {
     if MP4_BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return Err("a render is already running".into());
     }
@@ -909,7 +917,7 @@ pub fn render_video(project: &crate::project::Project, base: &std::path::Path) -
         std::fs::write(&player, html.as_bytes()).map_err(|e| format!("cannot write the player: {e}"))?;
         let mp4 = base.join(format!("{slug}.mp4"));
         let tool = render_tool()?;
-        let out = std::process::Command::new("node")
+        let mut child = std::process::Command::new("node")
             .arg(&tool)
             .arg("--html")
             .arg(&player)
@@ -917,11 +925,27 @@ pub fn render_video(project: &crate::project::Project, base: &std::path::Path) -
             .arg(&mp4)
             .arg("--fps")
             .arg(format!("{:.0}", project.settings().fps()))
-            .output()
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
             .map_err(|e| format!("cannot start node: {e}"))?;
+        let mut stderr = child.stderr.take().expect("piped stderr");
+        let errors = std::thread::spawn(move || {
+            let mut text = String::new();
+            let _ = std::io::Read::read_to_string(&mut stderr, &mut text);
+            text
+        });
+        if let Some(stdout) = child.stdout.take() {
+            for line in std::io::BufRead::lines(std::io::BufReader::new(stdout)).map_while(Result::ok) {
+                if let Some((done, total)) = frames_written(&line) {
+                    progress(done, total);
+                }
+            }
+        }
+        let status = child.wait().map_err(|e| format!("render: {e}"))?;
+        let err = errors.join().unwrap_or_default();
         let _ = std::fs::remove_file(&player);
-        if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr);
+        if !status.success() {
             return Err(format!("render failed: {}", err.trim().lines().last().unwrap_or("no output")));
         }
         let bytes = std::fs::metadata(&mp4).map(|m| m.len()).unwrap_or(0);
@@ -942,6 +966,14 @@ pub fn render_video(project: &crate::project::Project, base: &std::path::Path) -
 
 /// Where tools/render-mp4.mjs lives: next to the binary, or in the source tree
 /// when running out of target/debug.
+/// `frame 120/900 (…)` from the render script: frames written so far.
+fn frames_written(line: &str) -> Option<(u64, u64)> {
+    let rest = line.trim().strip_prefix("frame ")?;
+    let (done, rest) = rest.split_once('/')?;
+    let total: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    Some((done.parse().ok()?, total.parse().ok()?))
+}
+
 fn render_tool() -> Result<std::path::PathBuf, String> {
     crate::preview::tool_path("render-mp4.mjs")
 }
@@ -1058,10 +1090,10 @@ fn json_error(code: &str, message: &str) -> String {
 /// A file the project keeps under media/ (imported images, footage frames),
 /// so the editor's canvas draws what the render embeds. Only plain names
 /// below media/ are served: no "..", no hidden files, no absolute paths.
-fn serve_media(project_path: &str, path: &str) -> Response {
+fn serve_media(base: Option<std::path::PathBuf>, path: &str) -> Response {
     let rel = path.trim_start_matches('/');
     let safe = rel.split('/').all(|seg| !seg.is_empty() && !seg.starts_with('.') && !seg.contains('\\'));
-    let Some(base) = project_base(project_path).filter(|_| safe) else {
+    let Some(base) = base.filter(|_| safe) else {
         return Response::text(404, "not found");
     };
     let file = base.join(rel);
@@ -1081,14 +1113,6 @@ fn serve_media(project_path: &str, path: &str) -> Response {
     r
 }
 
-fn project_base(path: &str) -> Option<std::path::PathBuf> {
-    let p = std::path::Path::new(path);
-    if p.is_dir() {
-        Some(p.to_path_buf())
-    } else {
-        p.parent().map(|d| d.to_path_buf())
-    }
-}
 
 fn asset_label(asset: &Value, fallback: &str) -> String {
     if let Some(name) = asset.get("name").and_then(Value::as_str) {
@@ -1210,10 +1234,21 @@ mod tests {
         }
     }
 
+    /// The bundle folder a project path names (the folder itself, or the
+    /// folder holding a project.json).
+    fn project_base(path: &str) -> Option<std::path::PathBuf> {
+        let p = std::path::Path::new(path);
+        if p.is_dir() {
+            Some(p.to_path_buf())
+        } else {
+            p.parent().map(|d| d.to_path_buf())
+        }
+    }
+
     fn ui_for(document: Document, project_path: &str) -> Ui {
         Ui {
             document: std::sync::Arc::new(Mutex::new(document)),
-            project_path: project_path.into(),
+            place: std::sync::Arc::new(Mutex::new(project_base(project_path))),
         }
     }
 
@@ -1373,6 +1408,14 @@ mod tests {
             res.extra_headers
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn render_progress_is_read_from_the_script_lines() {
+        assert_eq!(frames_written("frame 300/1574 (41.2 fps, 3 overlay snapshots)"), Some((300, 1574)));
+        assert_eq!(frames_written("frame 1574/1574 (40.0 fps)"), Some((1574, 1574)));
+        assert_eq!(frames_written("rendering 1574 frames at 1080x1920 30fps"), None);
+        assert_eq!(frames_written("done out.mp4 in 39.1s"), None);
     }
 
     #[test]

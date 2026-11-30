@@ -2787,9 +2787,13 @@ async function loadAuthoring() {
 }
 
 /* Initial boot & revision-aware background sync */
+let loadedPath = null;
 async function refresh(force) {
   try {
     const s = await loadSummary();
+    /* open_project moved the editor to another project: start over on it */
+    if (loadedPath !== null && s.path !== loadedPath) { location.reload(); return; }
+    loadedPath = s.path;
     if (force || s.revision !== loadedRev) {
       loadedRev = s.revision;
       await Promise.all([loadTimeline(), loadWords(), loadChapters(), loadHistory()]);

@@ -178,22 +178,7 @@ fn cmd_validate(args: &[String]) -> Result<ExitCode, String> {
 // --- project ----------------------------------------------------------------------------
 
 fn load_project(path: &Path) -> Result<Project, String> {
-    let project_json = if path.is_dir() { path.join("project.json") } else { path.to_path_buf() };
-    let text = std::fs::read_to_string(&project_json)
-        .map_err(|e| format!("cannot read {}: {e}", project_json.display()))?;
-    let revision = project_json
-        .parent()
-        .map(|d| {
-            std::fs::read_to_string(d.join("revision.json"))
-                .ok()
-                .and_then(|s| Value::parse(&s).ok())
-                .and_then(|v| v.get("revision").and_then(Value::as_i64))
-                .unwrap_or(1) as u64
-        })
-        .unwrap_or(1);
-    Project::parse(&text)
-        .map(|p| p.with_revision(revision))
-        .map_err(|e| e.to_string())
+    screenwords::project::load_bundle(path)
 }
 
 fn cmd_project(args: &[String]) -> Result<ExitCode, String> {
@@ -475,7 +460,7 @@ fn cmd_ui(args: &[String]) -> Result<ExitCode, String> {
     let addr = listener.local_addr().map_err(|e| e.to_string())?;
     let ui = std::sync::Arc::new(screenwords::ui::Ui {
         document: std::sync::Arc::new(std::sync::Mutex::new(doc)),
-        project_path: target.to_string(),
+        place: std::sync::Arc::new(std::sync::Mutex::new(bundle_base(target))),
     });
     println!("screenwords {} — web editor (Ctrl-C to stop)", screenwords::VERSION);
     println!("UI: http://127.0.0.1:{}/", addr.port());
@@ -493,16 +478,8 @@ fn cmd_app(args: &[String]) -> Result<ExitCode, String> {
     if args.iter().any(|a| a == "--create") && target != "--blank" && target != "blank" {
         let path = Path::new(&target);
         if !path.join("project.json").exists() {
-            std::fs::create_dir_all(path).map_err(|e| e.to_string())?;
             let vertical = !args.iter().any(|a| a == "--format=16:9");
-            let doc = screenwords::server::blank_project(
-                path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Blank".into()).as_str(),
-                vertical,
-            );
-            std::fs::write(path.join("project.json"), doc.to_json_string())
-                .map_err(|e| format!("write project.json: {e}"))?;
-            std::fs::write(path.join("revision.json"), "{\"revision\":1}\n")
-                .map_err(|e| format!("write revision.json: {e}"))?;
+            screenwords::server::create_bundle(path, vertical)?;
             println!("created {} (blank, {})", path.display(), if vertical { "9:16" } else { "16:9" });
         }
     }
@@ -521,10 +498,7 @@ fn cmd_app(args: &[String]) -> Result<ExitCode, String> {
     let (server, mut ready) =
         screenwords::server::McpServer::new_with_token(shared.clone(), bundle_path, server_token()?);
     ready = ready.replace("__PORT__", &addr.port().to_string());
-    let ui = std::sync::Arc::new(screenwords::ui::Ui {
-        document: shared,
-        project_path: target.to_string(),
-    });
+    let ui = std::sync::Arc::new(screenwords::ui::Ui { document: shared, place: server.place.clone() });
     println!("screenwords {} — editor (UI + MCP on one document, Ctrl-C to stop)", screenwords::VERSION);
     println!("UI:  http://127.0.0.1:{}/", addr.port());
     println!("MCP: {ready}");

@@ -38,6 +38,20 @@ pub struct Project {
     pub revision: u64,
 }
 
+/// Reads a project bundle (a folder with project.json and revision.json) or a
+/// project.json file.
+pub fn load_bundle(path: &std::path::Path) -> Result<Project, String> {
+    let project_json = if path.is_dir() { path.join("project.json") } else { path.to_path_buf() };
+    let text = std::fs::read_to_string(&project_json).map_err(|e| format!("cannot read {}: {e}", project_json.display()))?;
+    let revision = project_json
+        .parent()
+        .and_then(|d| std::fs::read_to_string(d.join("revision.json")).ok())
+        .and_then(|s| Value::parse(&s).ok())
+        .and_then(|v| v.get("revision").and_then(Value::as_i64))
+        .unwrap_or(1) as u64;
+    Project::parse(&text).map(|p| p.with_revision(revision)).map_err(|e| e.to_string())
+}
+
 impl Project {
     pub fn parse(json_text: &str) -> Result<Project, ProjectError> {
         let root = Value::parse(json_text)?;
