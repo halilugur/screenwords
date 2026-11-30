@@ -32,8 +32,10 @@ struct Template {
     scene: &'static str,
     music: &'static str,
     music_gain: f64,
-    caption_size: i64,
-    caption_y: f64,
+    /// Captions drawn into the picture (size, height in the frame), or None:
+    /// a long video's viewers switch YouTube's captions on, fed an exact SRT
+    /// from export_subtitles, and its designed scenes stay uncluttered.
+    burned_captions: Option<(i64, f64)>,
     beats: &'static [Beat],
 }
 
@@ -47,8 +49,7 @@ const TEMPLATES: &[Template] = &[
         scene: "1.5-3 s per scene, one idea each",
         music: "drive",
         music_gain: -7.0,
-        caption_size: 60,
-        caption_y: 0.78,
+        burned_captions: Some((60, 0.78)),
         beats: &[
             Beat { id: "hook", repeats: false, rule: "0-3 s: a question or a surprising claim, never the logo; the key word on screen within 2 s", visual: "real", enter: "open on a moving image, no fade-in" },
             Beat { id: "setup", repeats: false, rule: "what we are talking about, in one plain sentence", visual: "concept", enter: "push: the explanation starts" },
@@ -68,8 +69,7 @@ const TEMPLATES: &[Template] = &[
         scene: "1-2 s per scene",
         music: "drive",
         music_gain: -8.0,
-        caption_size: 60,
-        caption_y: 0.78,
+        burned_captions: Some((60, 0.78)),
         beats: &[
             Beat { id: "hook", repeats: false, rule: "the headline as a claim in under 2 s", visual: "real", enter: "open on the news itself, no fade-in" },
             Beat { id: "what", repeats: false, rule: "who, what, when, with the real source on screen (a screenshot of the announcement or article)", visual: "real", enter: "hard cut" },
@@ -88,8 +88,7 @@ const TEMPLATES: &[Template] = &[
         scene: "4-10 s per scene; a new look every chapter",
         music: "calm",
         music_gain: -12.0,
-        caption_size: 48,
-        caption_y: 0.915,
+        burned_captions: None,
         beats: &[
             Beat { id: "hook", repeats: false, rule: "a cold open: the most striking moment of the story in 20-40 s, before any title", visual: "real", enter: "open on a moving image, no fade-in" },
             Beat { id: "promise", repeats: false, rule: "what the viewer will understand by the end, in one sentence, with the video's title", visual: "type", enter: "dip to the backdrop colour, then the title" },
@@ -113,6 +112,7 @@ fn describe(t: &Template) -> Value {
     o.set("length", Value::str(t.length));
     o.set("energy", Value::str(t.energy));
     o.set("scene", Value::str(t.scene));
+    o.set("captions", Value::str(if t.burned_captions.is_some() { "burned into the picture" } else { "none in the picture: export_subtitles {format: srt} for the platform's captions" }));
     o.set(
         "beats",
         Value::Array(
@@ -191,7 +191,9 @@ pub fn start(doc: &mut Document, args: &Value) -> Result<Value, EditError> {
         next += n;
     }
     let mut ops = vec![
-        EditOp::new("set_project_settings", Value::parse(&format!(r#"{{"width":{width},"height":{height}}}"#)).unwrap()),
+        // Beats are the film's structure, not titles to show: a template's
+        // scenes carry their own chapter cards.
+        EditOp::new("set_project_settings", Value::parse(&format!(r#"{{"width":{width},"height":{height},"chapterTitles":false}}"#)).unwrap()),
         EditOp::new("author_transcript", {
             let mut a = Value::obj();
             a.set("text", Value::str(&sections.iter().map(|(_, s, _)| s.as_str()).collect::<Vec<_>>().join("\n")));
@@ -210,16 +212,16 @@ pub fn start(doc: &mut Document, args: &Value) -> Result<Value, EditError> {
         chapter.set("time", Value::parse(&format!(r#"{{"wordId":"w{first}"}}"#)).unwrap());
         ops.push(EditOp::new("add_chapter", chapter));
     }
-    ops.push(EditOp::new(
-        "add_component",
-        Value::parse(&format!(
-            r#"{{"componentId":"kineticWords","start":{{"seconds":0}},"end":{{"wordId":"w{}","offset":0.3}},"params":{{"position":{{"x":0.5,"y":{}}},"size":{}}}}}"#,
-            next - 1,
-            t.caption_y,
-            t.caption_size
-        ))
-        .unwrap(),
-    ));
+    if let Some((size, y)) = t.burned_captions {
+        ops.push(EditOp::new(
+            "add_component",
+            Value::parse(&format!(
+                r#"{{"componentId":"kineticWords","start":{{"seconds":0}},"end":{{"wordId":"w{}","offset":0.3}},"params":{{"position":{{"x":0.5,"y":{y}}},"size":{size}}}}}"#,
+                next - 1
+            ))
+            .unwrap(),
+        ));
+    }
     ops.push(EditOp::new("add_music", Value::parse(&format!(r#"{{"mood":"{}","gainDB":{}}}"#, t.music, t.music_gain)).unwrap()));
     let result = doc.apply_edits(Some(&format!("start from {}", t.id)), None, &ops)?;
 
@@ -291,7 +293,15 @@ mod tests {
         assert_eq!(titles, ["hook", "setup", "Mikrofon", "mechanism 2", "cta"]);
         assert!(p.tracks().iter().flat_map(|t| t.components().to_vec()).any(|c| c.get("componentId").and_then(Value::as_str) == Some("kineticWords")));
         assert!(p.tracks().iter().any(|t| t.role() == Some("music") && !t.audio_events().is_empty()));
+        assert!(!p.settings().chapter_titles(), "beat names (hook, cta) must not show over the picture");
         assert!(start(&mut doc, &sections(r#"[{"beat":"hook","text":"x"},{"beat":"cta","text":"y"}]"#)).is_err(), "only on a fresh project");
+        let mut long = Document::new(crate::server::blank_project("Derin", false));
+        let mut a = Value::obj();
+        a.set("template", Value::str("deep-dive"));
+        a.set("sections", Value::parse(r#"[{"beat":"hook","text":"Bir iki."},{"beat":"chapter","text":"Üç dört.","title":"Soru"},{"beat":"cta","text":"Beş."}]"#).unwrap());
+        let r = start(&mut long, &a).unwrap();
+        assert!(r.get("captions").and_then(Value::as_str).unwrap().contains("export_subtitles"));
+        assert!(!long.project().tracks().iter().flat_map(|t| t.components().to_vec()).any(|c| c.get("componentId").and_then(Value::as_str) == Some("kineticWords")), "a long video keeps captions out of the picture");
     }
 
     #[test]

@@ -630,7 +630,7 @@ function draw() {
   let chap = null;
   for (const c of chapters) { if (t >= c.start) chap = c; }
   const chapEl = $('#chapter');
-  if (chap && t - chap.start < 4) {
+  if (D.chapterTitles !== false && chap && t - chap.start < 4) {
     chapEl.textContent = chap.title;
     chapEl.classList.add('show');
   } else {

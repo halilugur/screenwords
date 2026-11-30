@@ -323,6 +323,12 @@ pub struct Settings<'a> {
 }
 
 impl<'a> Settings<'a> {
+    /// Whether a chapter's title shows over the picture as it starts (off
+    /// for films that design their own chapter cards).
+    pub fn chapter_titles(&self) -> bool {
+        self.raw.and_then(|r| r.get("chapterTitles")).and_then(Value::as_bool).unwrap_or(true)
+    }
+
     pub fn width(&self) -> i64 {
         self.raw.and_then(|r| r.get("resolution")).and_then(|r| r.get("width")).and_then(Value::as_i64).unwrap_or(0)
     }

@@ -228,6 +228,7 @@ pub fn render_data_in(p: &Project, base: Option<&Path>) -> Value {
     r.set("tracks", Value::Array(tracks));
     r.set("assets", Value::Array(assets));
     r.set("chapters", crate::reads::list_chapters(p).get("chapters").cloned().unwrap_or(Value::Array(Vec::new())));
+    r.set("chapterTitles", Value::Bool(s.chapter_titles()));
     let theme = p
         .root
         .get("settings")
@@ -673,7 +674,16 @@ mod tests {
         // other size (it followed the shorter side: 0.56x, unreadable).
         for (page, name) in [(player, "player"), (editor, "editor")] {
             assert!(page.contains("var(--kin-size") && page.contains("* var(--wx))"), "the {name} sizes captions by the shorter side");
+            // the editor's long-phrase rule kept --sx and its captions stayed tiny
+            for var in ["var(--kin-size", "var(--kin-long-size", "var(--sb-size"] {
+                for (at, _) in page.match_indices(var) {
+                    let size = &page[at..at + page[at..].find(';').unwrap_or(0)];
+                    assert!(!size.contains("var(--sx)"), "the {name} sizes a caption by the shorter side: {size}");
+                }
+            }
         }
+        assert!(player.contains("D.chapterTitles !== false && chap"), "the chapter pill ignores chapterTitles");
+        assert!(editor.contains("showChapterTitles && chapter"), "the editor's chapter pill ignores chapterTitles");
         assert!(player.contains("var(--sb-size, 15.2px)"), "the captions strip ignores size");
     }
 

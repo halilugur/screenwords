@@ -149,7 +149,7 @@ p { margin: 0; text-wrap: pretty; }
   padding: 0 1px;
   margin-inline: calc(4px * var(--sx));
 }
-#editor-kinetic.long span { font-size: calc(var(--kin-long-size, 18.71px) * var(--sx)); -webkit-text-stroke: calc(2px * var(--sx)) var(--vid-stroke); }
+#editor-kinetic.long span { font-size: calc(var(--kin-long-size, 18.71px) * var(--wx)); -webkit-text-stroke: calc(2px * var(--sx)) var(--vid-stroke); }
 #editor-kinetic.long span.now { transform: scale(1.08) translateY(-1px); }
 #editor-kinetic span.said {
   color: var(--vid-dim);
@@ -1224,7 +1224,7 @@ function updateStageAndPlayhead() {
   let chapter = null;
   for (const c of chaptersData) { if (t >= (c.start || 0)) chapter = c; }
   const chapterEl = $('#editor-chapter');
-  if (chapter && t - (chapter.start || 0) < 4) {
+  if (showChapterTitles && chapter && t - (chapter.start || 0) < 4) {
     chapterEl.textContent = chapter.title;
     chapterEl.classList.add('show');
   } else {
@@ -1386,8 +1386,11 @@ function fitStage() {
 }
 
 /* Load Summary */
+/* A film whose scenes carry their own chapter cards turns the pill off. */
+let showChapterTitles = true;
 async function loadSummary() {
   const s = await getJSON('/api/summary');
+  showChapterTitles = s.chapterTitles !== false;
   netOk = true; $('#banner').style.display = 'none';
   $('#pname').textContent = s.name;
   projectRev = s.revision;

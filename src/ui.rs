@@ -101,6 +101,7 @@ fn route(ui: &Ui, request: &Request) -> Response {
             let doc = ui.document.lock().unwrap();
             let mut r = project_summary(&doc);
             r.set("path", Value::str(&ui.base().map(|b| b.to_string_lossy().into_owned()).unwrap_or_default()));
+            r.set("chapterTitles", Value::Bool(doc.project().settings().chapter_titles()));
             r.set(
                 "theme",
                 doc.project()

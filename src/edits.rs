@@ -1706,6 +1706,10 @@ fn set_project_settings(root: &mut Value, args: &Value) -> Result<(), EditError>
         loud.set("integratedLUFS", Value::from_f64(lufs));
         settings.set("loudness", loud);
     }
+    if let Some(v) = args.get("chapterTitles") {
+        let on = v.as_bool().ok_or_else(|| EditError::Validation { path: "chapterTitles".into(), message: "true or false".into() })?;
+        settings.set("chapterTitles", Value::Bool(on));
+    }
     if let Some(policy) = get_str(args, "hdrPolicy")? {
         if !matches!(policy, "toneMapToSDR" | "preserveHDR") {
             return Err(EditError::Validation {
