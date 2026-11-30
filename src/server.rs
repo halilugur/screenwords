@@ -2194,7 +2194,6 @@ mod tests {
             .get("source").and_then(|s| s.get("dataUri")).and_then(Value::as_str).unwrap().to_string();
         assert!(uri.starts_with("data:audio/wav;base64,"));
         assert_eq!(p.transcripts()[0].get("assetId").and_then(Value::as_str), Some(asset.as_str()));
-        drop(p);
         let words = Value::parse(r#"{"words":[{"text":"Bunlara","start":0.6,"end":1.1},{"text":"tokun","start":1.2,"end":1.6},{"text":"deniyor.","start":1.7,"end":2.3}]}"#).unwrap();
         let al = call_tool(&server, &mut doc, "align_transcript", &words).unwrap();
         assert_eq!(al.get("recognizer").and_then(Value::as_str), Some("given"));
