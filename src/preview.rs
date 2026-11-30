@@ -612,6 +612,8 @@ mod tests {
         assert!(tool.contains("n.nodeType === 3 && n.textContent.trim()"), "an element's own text nodes are not looked at");
         assert!(tool.contains("if (el.firstElementChild && !own.length) continue;"), "elements with children and text of their own are skipped");
         assert!(!tool.contains("el.tagName === 'STYLE' || el.firstElementChild) continue"), "the old leaf-only rule is back");
+        // a picture cropped by a frame inside the scene is measured as the frame shows it
+        assert!(tool.contains("const w = windowOf(el);") && tool.contains("if (qr <= ql || qb <= qt) continue;"), "a cropped element is measured at its full size");
     }
 
     #[test]

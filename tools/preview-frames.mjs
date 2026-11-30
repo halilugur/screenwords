@@ -87,6 +87,19 @@ const PAGE_MEASURE = `(() => {
         /* an HTML scene: the boxes of what it shows, leaf by leaf */
         let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
         const range = document.createRange();
+        /* what a cropping frame inside the scene lets through: a tall picture in
+           a short window paints only the window. The scene's own root is not
+           counted, so content that leaves the frame is still reported. */
+        const windowOf = el => {
+          const w = { l: -Infinity, t: -Infinity, r: Infinity, b: Infinity };
+          for (let p = el.parentElement; p && p.parentElement; p = p.parentElement) {
+            const look = getComputedStyle(p);
+            if (look.overflowX === 'visible' && look.overflowY === 'visible') continue;
+            const q = p.getBoundingClientRect();
+            w.l = Math.max(w.l, q.left); w.t = Math.max(w.t, q.top); w.r = Math.min(w.r, q.right); w.b = Math.min(w.b, q.bottom);
+          }
+          return w;
+        };
         for (const el of scene.shadowRoot.querySelectorAll('*')) {
           if (el.tagName === 'STYLE') continue;
           /* a leaf, or an element with text of its own beside its children
@@ -97,9 +110,11 @@ const PAGE_MEASURE = `(() => {
           const look = getComputedStyle(el);
           if (look.visibility === 'hidden' || look.display === 'none' || Number(look.opacity) < 0.05) continue;
           const rects = el.firstElementChild ? own.flatMap(n => { range.selectNodeContents(n); return [...range.getClientRects()]; }) : [el.getBoundingClientRect()];
+          const w = windowOf(el);
           for (const q of rects) {
-            if (!q.width || !q.height) continue;
-            l = Math.min(l, q.left); t = Math.min(t, q.top); r = Math.max(r, q.right); b = Math.max(b, q.bottom);
+            const ql = Math.max(q.left, w.l), qt = Math.max(q.top, w.t), qr = Math.min(q.right, w.r), qb = Math.min(q.bottom, w.b);
+            if (qr <= ql || qb <= qt) continue;
+            l = Math.min(l, ql); t = Math.min(t, qt); r = Math.max(r, qr); b = Math.max(b, qb);
           }
         }
         if (r > l && b > t) row.box = { x: (l - stage.left) / stage.width, y: (t - stage.top) / stage.height, w: (r - l) / stage.width, h: (b - t) / stage.height };
