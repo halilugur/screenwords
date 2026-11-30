@@ -24,6 +24,21 @@ pub struct AlignStats {
     pub coverage: f64,
     /// Script words none of whose letters were paired (timed by interpolation).
     pub interpolated_words: usize,
+    /// Per script word, what the recognizer heard there: the voice's
+    /// check-list, since a word heard differently was misread by the voice
+    /// or misheard by the recognizer, and only a listen tells which.
+    pub words: Vec<WordHeard>,
+}
+
+/// What was heard where a script word was meant to be.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WordHeard {
+    /// The heard words over it, as the recognizer wrote them.
+    pub heard: String,
+    /// Share of the word's letters found in what was heard, 0..1.
+    pub agreement: f64,
+    /// Letters to change to turn the (folded) word into what was heard.
+    pub distance: usize,
 }
 
 /// One letter folded for matching: lowercase ASCII, Turkish and Latin
@@ -140,16 +155,18 @@ pub fn align_words(script: &[String], heard: &[Heard]) -> (Vec<(f64, f64)>, Alig
             owner.push(wi);
         }
     }
-    // Heard letters, each timed across its word.
+    // Heard letters, each timed across its word, and the word each is from.
     let mut b: Vec<char> = Vec::new();
     let mut bt: Vec<(f64, f64)> = Vec::new();
-    for (text, start, end) in heard {
+    let mut bowner: Vec<usize> = Vec::new();
+    for (hi, (text, start, end)) in heard.iter().enumerate() {
         let f = folded(text);
         let n = f.len().max(1) as f64;
         for (k, c) in f.into_iter().enumerate() {
             let s = start + (end - start) * k as f64 / n;
             b.push(c);
             bt.push((s, start + (end - start) * (k as f64 + 1.0) / n));
+            bowner.push(hi);
         }
     }
     let pairs = pair_letters(&a, &b);
@@ -218,11 +235,67 @@ pub fn align_words(script: &[String], heard: &[Heard]) -> (Vec<(f64, f64)>, Alig
             out[wi].1 = next_start.max(out[wi].0 + 0.02);
         }
     }
+    // What was heard over each script word: the heard words its paired
+    // letters came from, or, with none paired, those over its time.
+    let mut heard_range: Vec<Option<(usize, usize)>> = vec![None; script.len()];
+    let mut paired_letters = vec![0usize; script.len()];
+    for (i, &w) in owner.iter().enumerate() {
+        if let Some(j) = pairs[i] {
+            let h = bowner[j];
+            paired_letters[w] += 1;
+            heard_range[w] = Some(heard_range[w].map_or((h, h), |(lo, hi)| (lo.min(h), hi.max(h))));
+        }
+    }
+    let words = script
+        .iter()
+        .enumerate()
+        .map(|(w, text)| {
+            let range = heard_range[w].or_else(|| {
+                let (s, e) = out[w];
+                let over: Vec<usize> = heard.iter().enumerate().filter(|(_, h)| h.1 < e && h.2 > s).map(|(i, _)| i).collect();
+                Some((*over.first()?, *over.last()?))
+            });
+            let heard_text = range.map(|(lo, hi)| heard[lo..=hi].iter().map(|h| h.0.trim()).collect::<Vec<_>>().join(" ")).unwrap_or_default();
+            let letters = folded(text).len();
+            WordHeard {
+                agreement: if letters == 0 { 1.0 } else { paired_letters[w] as f64 / letters as f64 },
+                distance: edit_distance(&folded(text), &folded(&heard_text)),
+                heard: heard_text,
+            }
+        })
+        .collect();
     let stats = AlignStats {
         coverage: if a.is_empty() { 0.0 } else { matched as f64 / a.len() as f64 },
         interpolated_words: script.iter().enumerate().filter(|(i, w)| !folded(w).is_empty() && !paired_words[*i]).count(),
+        words,
     };
     (out, stats)
+}
+
+fn edit_distance(a: &[char], b: &[char]) -> usize {
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cur = row[j + 1];
+            row[j + 1] = (prev + usize::from(ca != cb)).min(row[j] + 1).min(cur + 1);
+            prev = cur;
+        }
+    }
+    row[b.len()]
+}
+
+/// A script word as the voice was told to say it: `say_as` maps a written
+/// form to its reading ("ChatGPT" → "Çet Ci Pi Ti"), matched at the start of
+/// the word so suffixes follow ("ChatGPT'yi" → "Çet Ci Pi Ti'yi").
+pub fn spoken_form(word: &str, say_as: &[(String, String)]) -> String {
+    say_as
+        .iter()
+        .filter(|(written, _)| word.starts_with(written.as_str()))
+        .max_by_key(|(written, _)| written.len())
+        .map(|(written, said)| format!("{said}{}", &word[written.len()..]))
+        .unwrap_or_else(|| word.to_string())
 }
 
 /// Heard words from a Whisper JSON result (`segments[].words[]` with
@@ -290,6 +363,26 @@ mod tests {
     fn folds_turkish_letters_to_plain_ascii() {
         let f: String = "ÇEŞME ığdır İstanbul Şükrü zekâ".chars().filter_map(fold_char).collect();
         assert_eq!(f, "cesmeigdiristanbulsukruzeka");
+    }
+
+    #[test]
+    fn the_check_list_names_words_heard_otherwise_but_not_readings_asked_for() {
+        // A real Derin Dalış line: the voice was told to say ChatGPT as "Çet
+        // Ci Pi Ti" (heard "çetçi piti": as asked), and "gizlemiyor" came back
+        // "gizleniyor" — one letter that turns the sentence around.
+        let say_as = vec![("ChatGPT".to_string(), "Çet Ci Pi Ti".to_string())];
+        let script = words("ChatGPT'yi bilerek gizlemiyor sadece");
+        assert_eq!(spoken_form("ChatGPT'yi", &say_as), "Çet Ci Pi Ti'yi");
+        assert_eq!(spoken_form("Claude'u", &say_as), "Claude'u");
+        let spoken: Vec<String> = script.iter().map(|w| spoken_form(w, &say_as)).collect();
+        let heard: Vec<Heard> = [("çetçi", 0.0, 0.4), ("pitiyi", 0.4, 0.8), ("bilerek", 0.9, 1.3), ("gizleniyor", 1.3, 1.9), ("sadece", 2.0, 2.4)]
+            .iter()
+            .map(|(w, s, e)| (w.to_string(), *s, *e))
+            .collect();
+        let (_, stats) = align_words(&spoken, &heard);
+        let off: Vec<(&str, &str)> = stats.words.iter().zip(&script).filter(|(w, _)| w.distance > 0).map(|(w, s)| (s.as_str(), w.heard.as_str())).collect();
+        assert_eq!(off, vec![("gizlemiyor", "gizleniyor")], "{:?}", stats.words);
+        assert_eq!(stats.words[2].distance, 1);
     }
 
     #[test]

@@ -184,13 +184,13 @@ fn tool_properties(name: &str) -> &'static str {
         "preview_frames" => r#"{"times": {"type": "array", "items": {"type": "number"}, "description": "seconds on the timeline; omit to look once inside every distinct stretch of the film (at most 12)"}, "scale": {"type": "number", "description": "0.1-1 of the frame size; chosen to fit the sheet when omitted"}, "format": {"type": "string", "enum": ["9:16", "16:9", "1:1", "4:5"], "description": "look at the film in another frame shape (its formats overrides applied)"}}"#,
         "import_image" => r#"{"page": {"type": "string", "description": "an http(s) page to screenshot"}, "url": {"type": "string", "description": "an image URL"}, "file": {"type": "string", "description": "a local image path"}, "name": {"type": "string", "description": "the file name to keep it under"}, "width": {"type": "number", "description": "page: viewport width, CSS px (default 1280)"}, "height": {"type": "number", "description": "page: viewport height (default 800)"}, "scale": {"type": "number", "description": "page: device pixels per CSS px, 1-3 (default 2)"}, "wait": {"type": "number", "description": "page: ms to wait after load (default 1200)"}, "full": {"type": "boolean", "description": "page: the whole page, not the first screen"}}"#,
         "undo" => r#"{"expectLabel": {"type": "string"}}"#,
-        "import_audio" => r#"{"file": {"type": "string", "description": "a local audio file (wav, m4a, mp3, flac, aiff…)"}, "role": {"type": "string", "enum": ["voice", "music", "sfx"], "description": "default voice"}, "start": {"type": "number", "description": "seconds on the timeline (default 0)"}, "gainDB": {"type": "number"}, "name": {"type": "string"}, "align": {"type": "boolean", "description": "voice: time the transcript's words to it (default true)"}, "language": {"type": "string"}, "model": {"type": "string", "description": "Whisper model for align (default base)"}, "bpm": {"type": "number", "description": "music: its tempo, when known (generated at a set BPM), so snap_cuts_to_beats can use it"}, "firstBeat": {"type": "number", "description": "music: seconds into the file of the first beat (default 0)"}}"#,
+        "import_audio" => r#"{"file": {"type": "string", "description": "a local audio file (wav, m4a, mp3, flac, aiff…)"}, "role": {"type": "string", "enum": ["voice", "music", "sfx"], "description": "default voice"}, "start": {"type": "number", "description": "seconds on the timeline (default 0)"}, "gainDB": {"type": "number"}, "name": {"type": "string"}, "align": {"type": "boolean", "description": "voice: time the transcript's words to it (default true)"}, "language": {"type": "string"}, "model": {"type": "string", "description": "Whisper model for align (default base)"}, "sayAs": {"type": "object", "description": "voice: {written: reading} for words it was told to say otherwise (align_transcript)"}, "bpm": {"type": "number", "description": "music: its tempo, when known (generated at a set BPM), so snap_cuts_to_beats can use it"}, "firstBeat": {"type": "number", "description": "music: seconds into the file of the first beat (default 0)"}}"#,
         "import_video" => r#"{"file": {"type": "string", "description": "a local video file (mp4, mov, webm…)"}, "name": {"type": "string"}, "fps": {"type": "number", "description": "frames kept per second (default 24)"}, "width": {"type": "number", "description": "frame width in px (default 1080)"}, "start": {"type": "number", "description": "seconds into the file (default 0)"}, "duration": {"type": "number", "description": "seconds to keep (default: to the end, at most 20)"}}"#,
         "render_video" => r#"{"wait": {"type": "boolean", "description": "block until the MP4 is written instead of returning a task"}, "format": {"type": "string", "enum": ["9:16", "16:9", "1:1", "4:5"], "description": "render the film in another frame shape: each component's formats override applies; the MP4 is <name>-16x9.mp4 etc."}}"#,
         "start_from_template" => r#"{"template": {"type": "string", "enum": ["explainer-short", "news-short", "deep-dive"]}, "sections": {"type": "array", "description": "the narration, beat by beat", "items": {"type": "object", "properties": {"beat": {"type": "string"}, "text": {"type": "string"}, "title": {"type": "string", "description": "the chapter's name (a deep-dive chapter's question)"}}, "required": ["beat", "text"]}}, "language": {"type": "string", "description": "e.g. tr, en"}}"#,
         "open_project" => r#"{"path": {"type": "string", "description": "a bundle folder, absolute or next to the open project"}, "create": {"type": "boolean", "description": "make a blank project there when there is none"}, "format": {"type": "string", "enum": ["9:16", "16:9"], "description": "for create (default 9:16)"}}"#,
         "get_task" => r#"{"taskId": {"type": "string"}, "waitSeconds": {"type": "number", "description": "wait up to this long (≤ 60) for it to finish"}}"#,
-        "align_transcript" => r#"{"assetId": {"type": "string", "description": "default: the audio on the Voice track"}, "language": {"type": "string", "description": "default: the transcript's language"}, "model": {"type": "string", "description": "Whisper model: tiny | base | small | medium | large-v3 (default base)"}, "words": {"type": "array", "description": "heard words [{text, start, end}] (seconds on the timeline) from another recognizer, instead of running Whisper", "items": {"type": "object"}}}"#,
+        "align_transcript" => r#"{"assetId": {"type": "string", "description": "default: the audio on the Voice track"}, "language": {"type": "string", "description": "default: the transcript's language"}, "model": {"type": "string", "description": "Whisper model: tiny | base | small | medium | large-v3 (default base)"}, "words": {"type": "array", "description": "heard words [{text, start, end}] (seconds on the timeline) from another recognizer, instead of running Whisper", "items": {"type": "object"}}, "sayAs": {"type": "object", "description": "{written: reading} for words the voice was told to say otherwise, e.g. {\"ChatGPT\": \"Çet Ci Pi Ti\"}"}}"#,
         _ => "{}",
     }
 }
@@ -218,7 +218,7 @@ const TOOLS: &[ToolSpec] = &[
     ToolSpec { name: "import_image", description: "Bring a picture into the project: page (an http(s) URL — a screenshot of the real page, width? x height? CSS px at scale? 2, full? for the whole page), url (an image URL) or file (a local image). Saved under media/ in the project; returns src (e.g. media/home.png) for imageOverlay {src} or, in a code overlay, sw.image(ctx, params.image, x, y, w, h, {radius, fit, focus, zoom})." },
     ToolSpec { name: "import_audio", description: "Bring a recorded or generated sound into the film: file (any format ffmpeg reads; it is converted to 48 kHz mono WAV and embedded as a data URI), role voice | music | sfx (default voice), start? seconds, gainDB?, name?. A voice becomes the transcript's audio and, unless align is false, its words are timed to it (align_transcript); the film is lengthened to fit. Returns assetId, eventId, durationSeconds and the alignment." },
     ToolSpec { name: "import_video", description: "Bring footage into the film (an AI-generated clip, B-roll): file (any format ffmpeg reads), fps? (default 24), width? (default 1080), start? / duration? seconds (at most 20 s are kept). The clip is written as still frames under media/<name>/ and played frame by frame by the videoClip component (deterministic in renders, embedded on export). Returns frames (the src list), fps, durationSeconds, width, height, and the add_component call to place it." },
-    ToolSpec { name: "align_transcript", description: "Time the transcript's words to their audio: Whisper (the local `whisper` command, model? default base, language? default the transcript's) hears the voice, and its words — misspelled, split or merged as they may be — are aligned letter by letter onto the words you wrote, so captions and word anchors land on the voice. Or pass words [{text, start, end}] from another recognizer. Returns coverage (share of letters paired) and interpolatedWords." },
+    ToolSpec { name: "align_transcript", description: "Time the transcript's words to their audio: Whisper (the local `whisper` command, model? default base, language? default the transcript's) hears the voice, and its words — misspelled, split or merged as they may be — are aligned letter by letter onto the words you wrote, so captions and word anchors land on the voice. Or pass words [{text, start, end}] from another recognizer. sayAs {written: reading} gives words the voice was told to say otherwise (ChatGPT read as Çet Ci Pi Ti), so they match as said. Returns coverage (share of letters paired), interpolatedWords and differences [{wordId, at, written, said?, heard, agreement}]: every word heard otherwise than written — the voice misread it or the recognizer misheard it (numbers said as words come back as digits); listen to those, and re-record the lines that are really wrong." },
     ToolSpec { name: "undo", description: "One undo step; expectLabel? refuses unless the step has this label." },
     ToolSpec { name: "redo", description: "One redo step." },
 ];
@@ -1884,13 +1884,25 @@ fn jpeg_size(path: &std::path::Path) -> Option<(i64, i64)> {
 /// align_transcript: the transcript's words timed to their audio.
 fn align_transcript(doc: &mut Document, args: &Value) -> Result<Value, EditError> {
     let project = doc.project();
-    let script: Vec<String> = project
+    let (ids, script): (Vec<String>, Vec<String>) = project
         .transcripts()
         .first()
         .and_then(|t| t.get("words"))
         .and_then(Value::as_array)
-        .map(|ws| ws.iter().filter_map(|w| w.get("text").and_then(Value::as_str).map(str::to_string)).collect())
+        .map(|ws| {
+            ws.iter()
+                .filter_map(|w| Some((w.get("id").and_then(Value::as_str)?.to_string(), w.get("text").and_then(Value::as_str)?.to_string())))
+                .unzip()
+        })
         .unwrap_or_default();
+    // How the voice was told to say some words ("ChatGPT" → "Çet Ci Pi Ti"):
+    // what it said is matched against that, not against the spelling.
+    let say_as: Vec<(String, String)> = args
+        .get("sayAs")
+        .and_then(Value::as_object)
+        .map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect())
+        .unwrap_or_default();
+    let spoken: Vec<String> = script.iter().map(|w| crate::align::spoken_form(w, &say_as)).collect();
     if script.is_empty() {
         return Err(bad("transcript", "the project has no transcript words to time (author_transcript first)"));
     }
@@ -1932,7 +1944,7 @@ fn align_transcript(doc: &mut Document, args: &Value) -> Result<Value, EditError
         }
         (heard.into_iter().map(|(w, s, e)| (w, s + offset, e + offset)).collect(), format!("whisper {model}"))
     };
-    let (spans, stats) = crate::align::align_words(&script, &heard);
+    let (spans, stats) = crate::align::align_words(&spoken, &heard);
     let mut root = doc.project().root.clone();
     set_word_times(&mut root, &spans);
     let last = spans.last().map(|s| s.1).unwrap_or(0.0);
@@ -1948,6 +1960,27 @@ fn align_transcript(doc: &mut Document, args: &Value) -> Result<Value, EditError
     r.set("recognizer", Value::str(&recognizer));
     r.set("coverage", Value::from_f64((stats.coverage * 1000.0).round() / 1000.0));
     r.set("interpolatedWords", Value::Int(stats.interpolated_words as i64));
+    // The voice's check-list: words heard otherwise than written, in order.
+    let differences: Vec<Value> = stats
+        .words
+        .iter()
+        .enumerate()
+        .filter(|(_, w)| w.distance > 0)
+        .map(|(i, w)| {
+            let mut o = Value::obj();
+            o.set("wordId", Value::str(&ids[i]));
+            o.set("at", Value::from_f64((spans[i].0 * 100.0).round() / 100.0));
+            o.set("written", Value::str(&script[i]));
+            if spoken[i] != script[i] {
+                o.set("said", Value::str(&spoken[i]));
+            }
+            o.set("heard", Value::str(&w.heard));
+            o.set("agreement", Value::from_f64((w.agreement * 100.0).round() / 100.0));
+            o
+        })
+        .collect();
+    r.set("differenceCount", Value::Int(differences.len() as i64));
+    r.set("differences", Value::Array(differences));
     r.set("firstWordStart", Value::from_f64((spans[0].0 * 1000.0).round() / 1000.0));
     r.set("lastWordEnd", Value::from_f64((last * 1000.0).round() / 1000.0));
     Ok(r)
@@ -2204,6 +2237,10 @@ mod tests {
         let t = reads::get_transcript(doc.project(), &Value::obj()).unwrap();
         let text = t.get("transcript").and_then(Value::as_str).unwrap().to_string();
         assert!(text.contains("1.200") && text.contains("token"), "token takes tokun's time: {text}");
+        let diffs = al.get("differences").and_then(Value::as_array).unwrap();
+        assert_eq!(diffs.len(), 1, "{diffs:?}");
+        assert_eq!(diffs[0].get("written").and_then(Value::as_str), Some("token"));
+        assert_eq!(diffs[0].get("heard").and_then(Value::as_str), Some("tokun"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
