@@ -1452,6 +1452,22 @@ fn find_background(doc: &mut Document, args: &Value) -> Result<Value, EditError>
 /// Writes the document back to its bundle, like the app does on every change.
 /// Writes `(start, end)` seconds onto the transcript's words, in order, and
 /// makes every segment span exactly its own words.
+/// Seconds of silence kept after the narration ends.
+const VOICE_TAIL_S: f64 = 0.5;
+
+/// Where the last voice event ends on the timeline, if there is one.
+fn voice_end(root: &Value) -> Option<f64> {
+    let secs = |e: &Value, k: &str| e.get(k).and_then(crate::rational::RationalTime::from_json).map(|r| r.seconds());
+    root.get("tracks")?
+        .as_array()?
+        .iter()
+        .filter_map(|t| t.get("audioEvents").and_then(Value::as_array))
+        .flatten()
+        .filter(|e| e.get("role").and_then(Value::as_str) == Some("voice"))
+        .filter_map(|e| Some(secs(e, "start").unwrap_or(0.0) + secs(e, "duration")?))
+        .reduce(f64::max)
+}
+
 fn set_word_times(root: &mut Value, spans: &[(f64, f64)]) {
     let Some(transcript) = root.get_mut("transcripts").and_then(Value::as_array_mut).and_then(|ts| ts.first_mut()) else {
         return;
@@ -1608,8 +1624,12 @@ fn import_audio(doc: &mut Document, args: &Value) -> Result<Value, EditError> {
     }
     let end = start + duration;
     let current = root.get("settings").and_then(|s| s.get("targetDuration")).and_then(crate::rational::RationalTime::from_json).map(|r| r.seconds()).unwrap_or(0.0);
+    // The narration is the length of a narrated video: an authored script's
+    // estimate (often far too long or short) gives way to the real voice.
+    // Music and effects only lengthen it.
+    let target = if role == "voice" { voice_end(&root).unwrap_or(end) + VOICE_TAIL_S } else { current.max(end) };
     if let Some(settings) = root.get_mut("settings") {
-        settings.set("targetDuration", crate::rational::RationalTime::from_seconds(current.max(end), 1000).to_json());
+        settings.set("targetDuration", crate::rational::RationalTime::from_seconds(target, 1000).to_json());
     }
     doc.project_mut().root = root;
     let mut r = Value::obj();
@@ -1770,9 +1790,11 @@ fn align_transcript(doc: &mut Document, args: &Value) -> Result<Value, EditError
     let mut root = doc.project().root.clone();
     set_word_times(&mut root, &spans);
     let last = spans.last().map(|s| s.1).unwrap_or(0.0);
-    let current = root.get("settings").and_then(|s| s.get("targetDuration")).and_then(crate::rational::RationalTime::from_json).map(|r| r.seconds()).unwrap_or(0.0);
+    // Timed words replace the script's estimate: the video ends with the
+    // voice (or the last word, when the voice is not in the project).
+    let target = voice_end(&root).unwrap_or(0.0).max(last) + VOICE_TAIL_S;
     if let Some(settings) = root.get_mut("settings") {
-        settings.set("targetDuration", crate::rational::RationalTime::from_seconds(current.max(last + 0.3), 1000).to_json());
+        settings.set("targetDuration", crate::rational::RationalTime::from_seconds(target, 1000).to_json());
     }
     doc.project_mut().root = root;
     let mut r = Value::obj();
@@ -2037,6 +2059,37 @@ mod tests {
         let t = reads::get_transcript(doc.project(), &Value::obj()).unwrap();
         let text = t.get("transcript").and_then(Value::as_str).unwrap().to_string();
         assert!(text.contains("1.200") && text.contains("token"), "token takes tokun's time: {text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_real_voice_sets_the_length_not_the_script_estimate() {
+        // A rehearsal rendered 92 s of a 52 s voice: author_transcript's
+        // estimate stayed because import/align only ever lengthened it.
+        let long = "Bu cümle sesin gerçek süresinden çok daha uzun tahmin edilecek. ".repeat(12);
+        let (server, dir) = authored(&long);
+        let est = server.document.lock().unwrap().project().settings().target_duration().unwrap().seconds();
+        assert!(est > 20.0, "estimate {est}");
+        let samples: Vec<f32> = (0..72_000).map(|i| (i as f32 * 0.03).sin() * 0.3).collect();
+        let wav_path = dir.join("ses.wav");
+        std::fs::write(&wav_path, crate::tts::wav::wav_bytes(&samples, 24_000)).unwrap();
+        let mut doc = server.document.lock().unwrap();
+        let mut a = Value::obj();
+        a.set("file", Value::str(wav_path.to_str().unwrap()));
+        a.set("align", Value::Bool(false));
+        call_tool(&server, &mut doc, "import_audio", &a).unwrap();
+        let td = |doc: &Document| doc.project().settings().target_duration().unwrap().seconds();
+        assert!((td(&doc) - 3.5).abs() < 0.01, "voice 3 s + tail: {}", td(&doc));
+        // Music longer than the voice does not stretch the video further
+        // than the music; a shorter one leaves it alone.
+        let music: Vec<f32> = (0..24_000).map(|i| (i as f32 * 0.01).sin() * 0.1).collect();
+        let m_path = dir.join("muzik.wav");
+        std::fs::write(&m_path, crate::tts::wav::wav_bytes(&music, 24_000)).unwrap();
+        let mut m = Value::obj();
+        m.set("file", Value::str(m_path.to_str().unwrap()));
+        m.set("role", Value::str("music"));
+        call_tool(&server, &mut doc, "import_audio", &m).unwrap();
+        assert!((td(&doc) - 3.5).abs() < 0.01, "{}", td(&doc));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
