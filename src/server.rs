@@ -403,8 +403,17 @@ pub fn handle_mcp(server: &Arc<McpServer>, request: &Request) -> Response {
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("").to_string();
             let arguments = params.get("arguments").cloned().unwrap_or_else(Value::obj);
-            let mut doc = server.document.lock().unwrap();
-            match call_tool(server, &mut doc, &name, &arguments) {
+            // Rendering and previewing take minutes and only read: they work
+            // on a copy, so the editor (and other tools) are not locked out
+            // while Chrome draws frames.
+            let outcome = if READ_ONLY_SLOW_TOOLS.contains(&name.as_str()) {
+                let snapshot = server.document.lock().unwrap().project().clone();
+                call_tool(server, &mut Document::new(snapshot), &name, &arguments)
+            } else {
+                let mut doc = server.document.lock().unwrap();
+                call_tool(server, &mut doc, &name, &arguments)
+            };
+            match outcome {
                 Ok(result) => {
                     let mut r = Value::obj();
                     r.set("isError", Value::Bool(false));
@@ -1452,6 +1461,10 @@ fn find_background(doc: &mut Document, args: &Value) -> Result<Value, EditError>
 /// Writes the document back to its bundle, like the app does on every change.
 /// Writes `(start, end)` seconds onto the transcript's words, in order, and
 /// makes every segment span exactly its own words.
+/// Tools that only read the project and run for a long time (headless
+/// Chrome): served from a snapshot instead of holding the document lock.
+const READ_ONLY_SLOW_TOOLS: [&str; 3] = ["render_video", "export_html", "preview_frames"];
+
 /// Seconds of silence kept after the narration ends.
 const VOICE_TAIL_S: f64 = 0.5;
 

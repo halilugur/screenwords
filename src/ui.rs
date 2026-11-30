@@ -90,6 +90,7 @@ fn route(ui: &Ui, request: &Request) -> Response {
             r.extra_headers.push(("Cache-Control".into(), "no-store".into()));
             r
         }
+        ("GET", path) if path.starts_with("/media/") => serve_media(&ui.project_path, path),
         ("GET", "/api/summary") => {
             let doc = ui.document.lock().unwrap();
             let mut r = project_summary(&doc);
@@ -1054,6 +1055,32 @@ fn json_error(code: &str, message: &str) -> String {
 
 /// The directory a bundle-relative asset path is resolved against: the bundle
 /// folder itself, or the directory holding a bare `project.json`.
+/// A file the project keeps under media/ (imported images, footage frames),
+/// so the editor's canvas draws what the render embeds. Only plain names
+/// below media/ are served: no "..", no hidden files, no absolute paths.
+fn serve_media(project_path: &str, path: &str) -> Response {
+    let rel = path.trim_start_matches('/');
+    let safe = rel.split('/').all(|seg| !seg.is_empty() && !seg.starts_with('.') && !seg.contains('\\'));
+    let Some(base) = project_base(project_path).filter(|_| safe) else {
+        return Response::text(404, "not found");
+    };
+    let file = base.join(rel);
+    let Ok(bytes) = std::fs::read(&file) else {
+        return Response::text(404, "not found");
+    };
+    let mime = match file.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("png") => "image/png",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("svg") => "image/svg+xml",
+        _ => "application/octet-stream",
+    };
+    let mut r = Response::binary(200, mime, bytes);
+    r.extra_headers.push(("Cache-Control".into(), "max-age=3600".into()));
+    r
+}
+
 fn project_base(path: &str) -> Option<std::path::PathBuf> {
     let p = std::path::Path::new(path);
     if p.is_dir() {
@@ -1345,6 +1372,26 @@ mod tests {
             "no attachment header: {:?}",
             res.extra_headers
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn footage_frames_under_media_are_served_to_the_editor() {
+        // import_video writes media/<clip>/f00001.jpg; the editor's canvas
+        // asked for them and got 404, so footage showed only in renders.
+        let dir = std::env::temp_dir().join(format!("sw-media-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("media/klip")).unwrap();
+        std::fs::write(dir.join("media/klip/f00001.jpg"), b"\xFF\xD8jpeg").unwrap();
+        std::fs::write(dir.join("project.json"), b"{}").unwrap();
+        let ui = ui_for(Document::new(crate::server::blank_project("M", true)), &dir.to_string_lossy());
+        let res = handle(&ui, &request("GET", "/media/klip/f00001.jpg", ""));
+        assert_eq!(res.status, 200);
+        assert_eq!(res.content_type, "image/jpeg");
+        assert_eq!(res.body, b"\xFF\xD8jpeg");
+        for bad in ["/media/../project.json", "/media/klip/../../project.json", "/media/.hidden", "/media//etc/passwd", "/media/nope.jpg"] {
+            assert_eq!(handle(&ui, &request("GET", bad, "")).status, 404, "{bad}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
