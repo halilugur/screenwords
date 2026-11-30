@@ -499,6 +499,7 @@ fn cmd_app(args: &[String]) -> Result<ExitCode, String> {
         screenwords::server::McpServer::new_with_token(shared.clone(), bundle_path, server_token()?);
     ready = ready.replace("__PORT__", &addr.port().to_string());
     let ui = std::sync::Arc::new(screenwords::ui::Ui::new(shared, server.place.clone()));
+    ui.prepare_sound();
     println!("screenwords {} — editor (UI + MCP on one document, Ctrl-C to stop)", screenwords::VERSION);
     println!("UI:  http://127.0.0.1:{}/", addr.port());
     println!("MCP: {ready}");

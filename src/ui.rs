@@ -28,6 +28,15 @@ impl Ui {
         Ui { document, place, sound: Mutex::new(None) }
     }
 
+    /// Mixes the film's sound on a thread of its own, so the editor that
+    /// opens next finds it ready instead of waiting seconds for a long film.
+    pub fn prepare_sound(self: &std::sync::Arc<Self>) {
+        let ui = self.clone();
+        std::thread::spawn(move || {
+            let _ = ui.sound();
+        });
+    }
+
     /// The film's sound for listening, mixed (and compressed) only when what
     /// it is made of changed.
     fn sound(&self) -> Option<std::sync::Arc<crate::audio::Sound>> {
