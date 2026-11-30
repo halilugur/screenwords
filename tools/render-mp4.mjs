@@ -33,7 +33,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir, setPriority } from 'node:os';
 import { join } from 'node:path';
-import { openStage, CHROME, sleep } from './stage-page.mjs';
+import { openStage, freePort, CHROME, sleep } from './stage-page.mjs';
 
 const args = process.argv.slice(2);
 const arg = (name, fallback) => {
@@ -59,9 +59,9 @@ if (!htmlPath || !outPath || !(fps > 0)) {
 }
 
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
-/* The gain (and limiter) the encoder applies to the sound; set once it is measured. */
+/* The levelled sound and the gain it took, once the film's sound is measured. */
 let level = null;
-const PORT = Number(process.env.CDP_PORT || 9360);
+const PORT = await freePort();
 const NICE = 10;
 const lower = pid => { try { setPriority(pid, NICE); } catch {} };
 
@@ -104,14 +104,36 @@ function measureSound(path) {
   });
 }
 
-/* The filter that brings a measured sound to the wanted loudness: a plain
-   gain, with a limiter only when that gain would push a peak past the
-   ceiling (the limiter works on samples, so it aims 0.3 dB under it). */
-function levelFilter(measured) {
-  const gain = loudness - measured.integratedLUFS;
-  const parts = [`volume=${gain.toFixed(2)}dB`];
-  if (measured.truePeakDBTP + gain > truePeak) parts.push(`alimiter=limit=${Math.pow(10, (truePeak - 0.3) / 20).toFixed(4)}:level=false:attack=3:release=60`);
-  return { gain, filter: parts.join(',') };
+/* The film's sound at the wanted loudness, as a WAV of its own: a plain
+   gain, with a limiter only when a peak would pass the ceiling. The limiter
+   works on samples and AAC adds a little overshoot of its own, so the WAV is
+   held half a decibel under the ceiling and measured again after each try
+   (three at most): what the limiter took off the loudness is put back, and
+   a peak still too high lowers the limit. Returns the levelled file and the
+   gain it ended on, or null when ffmpeg could not do it. */
+const AAC_HEADROOM = 0.5;
+async function levelSound(path) {
+  const before = await measureSound(path);
+  if (!before) return null;
+  const out = join(tmp, 'levelled.wav');
+  const ceiling = truePeak - AAC_HEADROOM;
+  let gain = loudness - before.integratedLUFS, limit = ceiling - 0.3;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const parts = [`volume=${gain.toFixed(2)}dB`];
+    if (before.truePeakDBTP + gain > ceiling) parts.push(`alimiter=limit=${Math.pow(10, limit / 20).toFixed(4)}:level=false:attack=3:release=60`);
+    const ok = await new Promise(res => {
+      const p = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', '-i', path, '-af', parts.join(','), '-c:a', 'pcm_s16le', out], { stdio: 'ignore' });
+      p.on('error', () => res(false));
+      p.on('close', code => res(code === 0));
+    });
+    const after = ok ? await measureSound(out) : null;
+    if (!after) return null;
+    const quiet = loudness - after.integratedLUFS, over = after.truePeakDBTP - ceiling;
+    if (Math.abs(quiet) <= 0.3 && over <= 0) break;
+    gain += quiet;
+    if (over > 0) limit -= over + 0.1;
+  }
+  return { path: out, gain };
 }
 
 /* ffmpeg reads JPEG frames from stdin; the writer waits on the pipe so a
@@ -135,7 +157,6 @@ function startEncoder(info, audioPath, hw, h264In, frames) {
   }
   if (!h264In) a.push('-pix_fmt', 'yuv420p');
   /* the video's own length, not -shortest: the narration is cut to it */
-  if (audioPath && level) a.push('-af', level.filter);
   if (audioPath) a.push('-c:a', 'aac', '-b:a', '192k', '-t', (frames / fps).toFixed(4));
   a.push('-movflags', '+faststart', outPath);
   const ff = spawn(FFMPEG, a, { stdio: ['pipe', 'ignore', 'pipe'] });
@@ -307,8 +328,8 @@ try {
     const comma = info.audio.indexOf(',');
     audioPath = join(tmp, 'narration.wav');
     writeFileSync(audioPath, Buffer.from(info.audio.slice(comma + 1), 'base64'));
-    const before = loudness === null ? null : await measureSound(audioPath);
-    if (before) level = levelFilter(before);
+    level = loudness === null ? null : await levelSound(audioPath);
+    if (level) audioPath = level.path;
   }
   /* What came out, measured from the file: `report {…}` on its own line. */
   const report = async () => {

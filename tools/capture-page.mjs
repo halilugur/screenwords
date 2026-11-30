@@ -16,7 +16,7 @@
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openChrome, sleep } from './stage-page.mjs';
+import { openChrome, freePort, sleep } from './stage-page.mjs';
 
 const args = process.argv.slice(2);
 const arg = (name, fallback) => {
@@ -34,7 +34,7 @@ if (!url || !outPath || !/^(https?|file):\/\//.test(url)) {
   console.error('usage: capture-page.mjs --url http(s)://... --out FILE.png [--width 1280] [--height 800] [--scale 2] [--wait 1200] [--full]');
   process.exit(2);
 }
-const PORT = Number(process.env.CDP_PORT || 9362);
+const PORT = await freePort();
 
 const tmp = mkdtempSync(join(tmpdir(), 'sw-capture-'));
 const children = [];

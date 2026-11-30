@@ -5,6 +5,7 @@
  * Chrome underneath also serves capture-page.mjs.
  */
 import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -76,6 +77,21 @@ export async function openChrome({ port, profileDir, onChild }) {
 
 /* A page sized to the frame, with the player's own chrome hidden and the
    stage pinned to the top-left corner. */
+/* A port nothing listens on, for this run's Chrome: two renders or previews
+   at once (two projects, two processes) must not share a debugging port,
+   or one drives the other's page and waits forever. CDP_PORT fixes it. */
+export function freePort() {
+  if (process.env.CDP_PORT) return Promise.resolve(Number(process.env.CDP_PORT));
+  return new Promise((res, rej) => {
+    const probe = createServer();
+    probe.on('error', rej);
+    probe.listen(0, '127.0.0.1', () => {
+      const { port } = probe.address();
+      probe.close(() => res(port));
+    });
+  });
+}
+
 export async function openStage({ htmlPath, port, profileDir, onChild }) {
   const { ws, send, evaluate, navigate } = await openChrome({ port, profileDir, onChild });
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });

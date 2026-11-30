@@ -42,7 +42,7 @@
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openStage } from './stage-page.mjs';
+import { openStage, freePort } from './stage-page.mjs';
 
 const args = process.argv.slice(2);
 const arg = (name, fallback) => {
@@ -59,7 +59,7 @@ if (!htmlPath || !outDir || !times.length) {
   console.error('usage: preview-frames.mjs --html FILE --out-dir DIR --times 0.8,3.2 [--scale 0.5] [--name preview] [--elements]');
   process.exit(2);
 }
-const PORT = Number(process.env.CDP_PORT || 9361);
+const PORT = await freePort();
 /* How long after a moment a component counts as settled (see `settled`). */
 const SETTLE_S = 0.9;
 
