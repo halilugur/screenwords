@@ -694,28 +694,54 @@ fn split_cues(words: &[TimedWord], max_chars: usize) -> Vec<(f64, f64, Vec<Strin
     }
     let total: usize = words.iter().map(|w| w.2.chars().count() + 1).sum();
     let mut count = total.div_ceil(2 * max_chars).max(1);
+    let wrap = |cuts: &[usize]| -> Vec<(f64, f64, Vec<String>)> {
+        cuts.iter()
+            .zip(cuts.iter().skip(1).chain([&words.len()]))
+            .map(|(from, to)| {
+                let cue = &words[*from..*to];
+                (cue[0].0, cue[cue.len() - 1].1, two_lines(&cue.iter().map(|w| w.2.as_str()).collect::<Vec<_>>().join(" "), max_chars))
+            })
+            .collect()
+    };
+    let fits = |cues: &[(f64, f64, Vec<String>)]| cues.iter().all(|(_, _, lines)| lines.len() <= 2);
     loop {
         // Cut where the running length passes each k-th share of the whole.
-        let mut cues: Vec<Vec<&TimedWord>> = vec![Vec::new()];
+        let mut cuts = vec![0usize];
         let mut run = 0usize;
-        for w in words {
+        for (i, w) in words.iter().enumerate() {
             let len = w.2.chars().count() + 1;
-            let share = total * cues.len() / count;
-            if !cues.last().unwrap().is_empty() && cues.len() < count && run + len / 2 > share {
-                cues.push(Vec::new());
+            if i > *cuts.last().unwrap() && cuts.len() < count && run + len / 2 > total * cuts.len() / count {
+                cuts.push(i);
             }
-            cues.last_mut().unwrap().push(w);
             run += len;
         }
-        let wrapped: Vec<(f64, f64, Vec<String>)> = cues
-            .iter()
-            .map(|c| (c[0].0, c.last().unwrap().1, greedy_lines(&c.iter().map(|w| w.2.as_str()).collect::<Vec<_>>().join(" "), max_chars)))
-            .collect();
-        if wrapped.iter().all(|(_, _, lines)| lines.len() <= 2) || count >= words.len() {
-            return wrapped;
+        let even = wrap(&cuts);
+        if !fits(&even) && count < words.len() {
+            count += 1;
+            continue;
         }
-        count += 1;
+        // A cue reads better ending where the sentence pauses: move each cut
+        // to a comma or a full stop up to five words away, when the cues
+        // still fit their two lines.
+        let mut paused = cuts.clone();
+        for k in 1..paused.len() {
+            let (after, before) = (paused[k - 1] + 1, paused.get(k + 1).copied().unwrap_or(words.len()));
+            let near = (1..=5usize)
+                .flat_map(|d| [cuts[k].checked_sub(d), Some(cuts[k] + d)])
+                .flatten()
+                .find(|at| *at >= after && *at < before && ends_a_phrase(&words[at - 1].2));
+            if let Some(at) = near.filter(|_| !ends_a_phrase(&words[cuts[k] - 1].2)) {
+                paused[k] = at;
+            }
+        }
+        let by_phrase = wrap(&paused);
+        return if fits(&by_phrase) { by_phrase } else { even };
     }
+}
+
+/// Whether a word closes a phrase: it ends in punctuation a reader pauses on.
+fn ends_a_phrase(word: &str) -> bool {
+    word.trim_end_matches(['"', '\'', '”', '’', ')']).ends_with([',', '.', ';', ':', '!', '?', '…'])
 }
 
 fn words_raw<'a>(words: &'a [Word<'a>]) -> Vec<&'a Value> {
@@ -726,6 +752,27 @@ fn srt_time(t: f64) -> String {
     let ms = (t * 1000.0).round() as i64;
     format!("{:02}:{:02}:{:02},{:03}", ms / 3_600_000, (ms / 60_000) % 60, (ms / 1000) % 60, ms % 1000)
 }
+
+/// A cue's text on one line when it fits, else on two: broken where the
+/// lines come out most even, a pause (comma, full stop) drawing the break
+/// to itself. Text too long for two lines is packed greedily.
+fn two_lines(text: &str, max_chars: usize) -> Vec<String> {
+    let chars = |s: &str| s.chars().count();
+    if chars(text) <= max_chars {
+        return vec![text.to_string()];
+    }
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let line = |part: &[&str]| part.join(" ");
+    (1..words.len())
+        .map(|at| (line(&words[..at]), line(&words[at..]), ends_a_phrase(words[at - 1])))
+        .filter(|(first, second, _)| chars(first) <= max_chars && chars(second) <= max_chars)
+        .min_by_key(|(first, second, pause)| chars(first).abs_diff(chars(second)) as i64 - if *pause { PAUSE_PULL } else { 0 })
+        .map(|(first, second, _)| vec![first, second])
+        .unwrap_or_else(|| greedy_lines(text, max_chars))
+}
+
+/// How many characters of unevenness a break at a pause is worth.
+const PAUSE_PULL: i64 = 12;
 
 /// Words packed into lines of at most `max_chars` (a longer single word
 /// keeps its own line).
@@ -847,6 +894,31 @@ mod tests {
         let results = r.get("results").unwrap().as_array().unwrap();
         assert_eq!(results.len(), 1);
         assert!(results[0].get("cutRange").is_some());
+    }
+
+    #[test]
+    fn cues_and_lines_break_where_the_sentence_pauses() {
+        // "…eğitimde kullanılan bilgiler … kullanılıyor ve 4 / yıla kadar…":
+        // a cue used to end on "ve 4" because the count of characters said so.
+        assert_eq!(two_lines("Ayar henüz herkeste yok.", 42), vec!["Ayar henüz herkeste yok."]);
+        assert_eq!(
+            two_lines("Google önümüzdeki aylarda açılacağını söylüyor, tarih vermiyor.", 42),
+            vec!["Google önümüzdeki aylarda", "açılacağını söylüyor, tarih vermiyor."],
+            "no pause in reach: the even break"
+        );
+        assert_eq!(
+            two_lines("Ayar henüz herkeste yok, Google önümüzdeki aylarda diyor.", 42),
+            vec!["Ayar henüz herkeste yok,", "Google önümüzdeki aylarda diyor."],
+            "a comma near the middle takes the break"
+        );
+        let word = |i: usize, text: &str| (i as f64, i as f64 + 0.9, text.to_string());
+        let text = "Bilgiler hesabınla bağlantısı kesilerek kullanılıyor ve 4 yıla kadar saklanıyor. Ayar henüz herkeste yok. Google önümüzdeki aylarda açılacağını söylüyor, tarih vermiyor.";
+        let words: Vec<TimedWord> = text.split_whitespace().enumerate().map(|(i, w)| word(i, w)).collect();
+        let cues = split_cues(&words, 42);
+        assert!(cues.iter().all(|(_, _, lines)| lines.len() <= 2 && lines.iter().all(|l| l.chars().count() <= 42)), "{cues:?}");
+        let ends: Vec<&str> = cues.iter().map(|(_, _, lines)| lines.last().unwrap().split_whitespace().last().unwrap()).collect();
+        assert!(ends.iter().all(|w| ends_a_phrase(w)), "every cue ends on a pause here: {ends:?}");
+        assert_eq!(cues.iter().flat_map(|(_, _, lines)| lines.iter()).cloned().collect::<Vec<_>>().join(" "), text);
     }
 
     #[test]
