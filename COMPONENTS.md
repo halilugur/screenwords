@@ -1,9 +1,9 @@
 # Component catalog
 
-`list_components` reports **612** built-in ids: the original 68 plus 532
+`list_components` reports **613** built-in ids: the original 68 plus 532
 procedural components (100 in the first pack, 132 in the second, 300 in the
 third — twelve families of twenty-five, added 2026-10-30) and the
-`conversation` and `story` scenes and the ten showpieces (below). Every id has a
+`conversation` and `story` scenes and the eleven showpieces (below). Every id has a
 renderer, so anything `add_component` accepts paints a picture in both the
 exported player and the editor stage.
 
@@ -820,7 +820,7 @@ seconds, e.g. `component-showcase-extras.html?t=183.6` for `textReveal`, or
 `?t=443.6` for the first second-pack id `echoTitle`.
 
 
-## Showpieces (10)
+## Showpieces (11)
 
 The moments a short is remembered for, in `22-showpiece.js`, all on one
 motion core: springs instead of linear tweens (`spSpring`), parts staggered
@@ -842,3 +842,4 @@ i → İ), colours from the theme unless given. Sizes are pixels of the
 | `physicsTags` | Tags drop, bounce and come to rest stacked on a floor |
 | `globeArcs` | Turning dotted globe; arcs rise between places, places pulse |
 | `deviceShowcase` | Phone turning toward the viewer in perspective, or laptop lid opening, screenshot on screen |
+| `videoClip` | Footage played frame by frame from import_video's still frames: cover / contain box, slow drift, dim for text |

@@ -109,6 +109,7 @@ fn tool_properties(name: &str) -> &'static str {
         "import_image" => r#"{"page": {"type": "string", "description": "an http(s) page to screenshot"}, "url": {"type": "string", "description": "an image URL"}, "file": {"type": "string", "description": "a local image path"}, "name": {"type": "string", "description": "the file name to keep it under"}, "width": {"type": "number", "description": "page: viewport width, CSS px (default 1280)"}, "height": {"type": "number", "description": "page: viewport height (default 800)"}, "scale": {"type": "number", "description": "page: device pixels per CSS px, 1-3 (default 2)"}, "wait": {"type": "number", "description": "page: ms to wait after load (default 1200)"}, "full": {"type": "boolean", "description": "page: the whole page, not the first screen"}}"#,
         "undo" => r#"{"expectLabel": {"type": "string"}}"#,
         "import_audio" => r#"{"file": {"type": "string", "description": "a local audio file (wav, m4a, mp3, flac, aiff…)"}, "role": {"type": "string", "enum": ["voice", "music", "sfx"], "description": "default voice"}, "start": {"type": "number", "description": "seconds on the timeline (default 0)"}, "gainDB": {"type": "number"}, "name": {"type": "string"}, "align": {"type": "boolean", "description": "voice: time the transcript's words to it (default true)"}, "language": {"type": "string"}, "model": {"type": "string", "description": "Whisper model for align (default base)"}}"#,
+        "import_video" => r#"{"file": {"type": "string", "description": "a local video file (mp4, mov, webm…)"}, "name": {"type": "string"}, "fps": {"type": "number", "description": "frames kept per second (default 24)"}, "width": {"type": "number", "description": "frame width in px (default 1080)"}, "start": {"type": "number", "description": "seconds into the file (default 0)"}, "duration": {"type": "number", "description": "seconds to keep (default: to the end, at most 20)"}}"#,
         "align_transcript" => r#"{"assetId": {"type": "string", "description": "default: the audio on the Voice track"}, "language": {"type": "string", "description": "default: the transcript's language"}, "model": {"type": "string", "description": "Whisper model: tiny | base | small | medium | large-v3 (default base)"}, "words": {"type": "array", "description": "heard words [{text, start, end}] (seconds on the timeline) from another recognizer, instead of running Whisper", "items": {"type": "object"}}}"#,
         _ => "{}",
     }
@@ -133,6 +134,7 @@ const TOOLS: &[ToolSpec] = &[
     ToolSpec { name: "preview_frames", description: "LOOK at the film before rendering it: draws moments exactly as render_video would and returns sheet (one PNG with every moment side by side, each under its time — open it), frames [{time, path, components [{id, componentId, box}]}], problems (a component runs off the frame or sits against its edge — unless its params say bleed: true — painted nothing, or threw; read from the pixels each component really painted) and overlaps (two placed components covering each other). times? [seconds]; without it, one moment inside every distinct stretch of the film. A few seconds per call: check after every round of edits, fix, look again." },
     ToolSpec { name: "import_image", description: "Bring a picture into the project: page (an http(s) URL — a screenshot of the real page, width? x height? CSS px at scale? 2, full? for the whole page), url (an image URL) or file (a local image). Saved under media/ in the project; returns src (e.g. media/home.png) for imageOverlay {src} or, in a code overlay, sw.image(ctx, params.image, x, y, w, h, {radius, fit, focus, zoom})." },
     ToolSpec { name: "import_audio", description: "Bring a recorded or generated sound into the film: file (any format ffmpeg reads; it is converted to 48 kHz mono WAV and embedded as a data URI), role voice | music | sfx (default voice), start? seconds, gainDB?, name?. A voice becomes the transcript's audio and, unless align is false, its words are timed to it (align_transcript); the film is lengthened to fit. Returns assetId, eventId, durationSeconds and the alignment." },
+    ToolSpec { name: "import_video", description: "Bring footage into the film (an AI-generated clip, B-roll): file (any format ffmpeg reads), fps? (default 24), width? (default 1080), start? / duration? seconds (at most 20 s are kept). The clip is written as still frames under media/<name>/ and played frame by frame by the videoClip component (deterministic in renders, embedded on export). Returns frames (the src list), fps, durationSeconds, width, height, and the add_component call to place it." },
     ToolSpec { name: "align_transcript", description: "Time the transcript's words to their audio: Whisper (the local `whisper` command, model? default base, language? default the transcript's) hears the voice, and its words — misspelled, split or merged as they may be — are aligned letter by letter onto the words you wrote, so captions and word anchors land on the voice. Or pass words [{text, start, end}] from another recognizer. Returns coverage (share of letters paired) and interpolatedWords." },
     ToolSpec { name: "undo", description: "One undo step; expectLabel? refuses unless the step has this label." },
     ToolSpec { name: "redo", description: "One redo step." },
@@ -1019,6 +1021,12 @@ pub(crate) fn call_tool(server: &McpServer, doc: &mut Document, name: &str, args
             persist(server, doc);
             Ok(r)
         }
+        "import_video" => {
+            let Some(base) = server.bundle_path.clone() else {
+                return Err(bad("project", "this needs an on-disk project (screenwords app <project>)"));
+            };
+            import_video(&base, args)
+        }
         "align_transcript" => {
             let r = align_transcript(doc, args)?;
             persist(server, doc);
@@ -1631,6 +1639,82 @@ fn import_audio(doc: &mut Document, args: &Value) -> Result<Value, EditError> {
     Ok(r)
 }
 
+/// import_video: footage as still frames under media/<name>/, for videoClip.
+fn import_video(base: &std::path::Path, args: &Value) -> Result<Value, EditError> {
+    let file = args.get("file").and_then(Value::as_str).ok_or_else(|| bad("file", "required: a local video file"))?;
+    let path = std::path::Path::new(file);
+    if !path.is_file() {
+        return Err(bad("file", format!("no such file: {file}")));
+    }
+    let fps = arg_f64(args, "fps").unwrap_or(24.0).clamp(1.0, 60.0);
+    let width = arg_f64(args, "width").unwrap_or(1080.0).clamp(64.0, 2160.0).round() as i64;
+    let start = arg_f64(args, "start").unwrap_or(0.0).max(0.0);
+    let duration = arg_f64(args, "duration").unwrap_or(20.0).clamp(0.1, 20.0);
+    let name = args.get("name").and_then(Value::as_str).map(str::to_string)
+        .unwrap_or_else(|| path.file_stem().and_then(|s| s.to_str()).unwrap_or("clip").to_string());
+    let mut folder = slug(&name);
+    let media = base.join("media");
+    let mut n = 2;
+    while media.join(&folder).exists() {
+        folder = format!("{}_{n}", slug(&name));
+        n += 1;
+    }
+    let dir = media.join(&folder);
+    std::fs::create_dir_all(&dir).map_err(|e| bad("file", format!("cannot create {}: {e}", dir.display())))?;
+    let filter = format!("fps={fps},scale='min({width},iw)':-2");
+    let run = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-ss", &format!("{start}"), "-t", &format!("{duration}"), "-i"])
+        .arg(path)
+        .args(["-vf", &filter, "-q:v", "3"])
+        .arg(dir.join("f%05d.jpg"))
+        .output();
+    let output = match run {
+        Ok(o) => o,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(bad("file", "ffmpeg is needed to read video (brew install ffmpeg)")),
+        Err(e) => return Err(bad("file", format!("ffmpeg: {e}"))),
+    };
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .map(|it| it.filter_map(|e| e.ok()).filter_map(|e| e.file_name().to_str().map(str::to_string)).filter(|f| f.ends_with(".jpg")).collect())
+        .unwrap_or_default();
+    names.sort();
+    if names.is_empty() {
+        let _ = std::fs::remove_dir_all(&dir);
+        return Err(bad("file", format!("ffmpeg wrote no frames: {}", String::from_utf8_lossy(&output.stderr).trim())));
+    }
+    let (w, h) = jpeg_size(&dir.join(&names[0])).unwrap_or((width, 0));
+    let frames: Vec<Value> = names.iter().map(|f| Value::str(&format!("media/{folder}/{f}"))).collect();
+    let mut r = Value::obj();
+    r.set("durationSeconds", Value::from_f64((names.len() as f64 / fps * 100.0).round() / 100.0));
+    r.set("fps", Value::from_f64(fps));
+    r.set("width", Value::Int(w));
+    r.set("height", Value::Int(h));
+    r.set("frameCount", Value::Int(names.len() as i64));
+    r.set("use", Value::str(&format!("add_component videoClip {{start, end, params: {{frames: <this frames list>, fps: {fps}, fit: 'cover', dim?: 0.4}}}}")));
+    r.set("frames", Value::Array(frames));
+    Ok(r)
+}
+
+/// Width and height from a JPEG's SOF marker.
+fn jpeg_size(path: &std::path::Path) -> Option<(i64, i64)> {
+    let b = std::fs::read(path).ok()?;
+    let mut i = 2;
+    while i + 9 < b.len() {
+        if b[i] != 0xFF {
+            i += 1;
+            continue;
+        }
+        let marker = b[i + 1];
+        let len = ((b[i + 2] as usize) << 8) | b[i + 3] as usize;
+        if (0xC0..=0xC3).contains(&marker) {
+            let h = ((b[i + 5] as i64) << 8) | b[i + 6] as i64;
+            let w = ((b[i + 7] as i64) << 8) | b[i + 8] as i64;
+            return Some((w, h));
+        }
+        i += 2 + len;
+    }
+    None
+}
+
 /// align_transcript: the transcript's words timed to their audio.
 fn align_transcript(doc: &mut Document, args: &Value) -> Result<Value, EditError> {
     let project = doc.project();
@@ -1953,6 +2037,37 @@ mod tests {
         let t = reads::get_transcript(doc.project(), &Value::obj()).unwrap();
         let text = t.get("transcript").and_then(Value::as_str).unwrap().to_string();
         assert!(text.contains("1.200") && text.contains("token"), "token takes tokun's time: {text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_video_writes_frames_videoclip_can_play() {
+        // A real 2 s H.264 clip (ffmpeg's test source) becomes 24 fps stills
+        // under media/, named in order, sized, and listed for videoClip.
+        if std::process::Command::new("ffmpeg").arg("-version").output().is_err() {
+            eprintln!("skipped: needs ffmpeg");
+            return;
+        }
+        let (server, dir) = authored("Kısa bir klip.");
+        let clip = dir.join("klip.mp4");
+        let ok = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=30:duration=2", "-c:v", "libx264", "-pix_fmt", "yuv420p"])
+            .arg(&clip).status().map(|s| s.success()).unwrap_or(false);
+        assert!(ok, "ffmpeg could not make the test clip");
+        let mut doc = server.document.lock().unwrap();
+        let mut a = Value::obj();
+        a.set("file", Value::str(clip.to_str().unwrap()));
+        a.set("width", Value::from_f64(320.0));
+        let r = call_tool(&server, &mut doc, "import_video", &a).unwrap();
+        let frames = r.get("frames").and_then(Value::as_array).unwrap();
+        assert!((47..=49).contains(&frames.len()), "2 s at 24 fps: {}", frames.len());
+        assert_eq!(frames[0].as_str(), Some("media/klip/f00001.jpg"));
+        assert_eq!(r.get("width").and_then(Value::as_i64), Some(320));
+        assert_eq!(r.get("height").and_then(Value::as_i64), Some(180));
+        assert!(dir.join("media/klip/f00048.jpg").exists() || dir.join("media/klip/f00047.jpg").exists());
+        // A second import of the same name gets its own folder.
+        let r2 = call_tool(&server, &mut doc, "import_video", &a).unwrap();
+        assert_eq!(r2.get("frames").and_then(Value::as_array).unwrap()[0].as_str(), Some("media/klip_2/f00001.jpg"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

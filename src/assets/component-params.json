@@ -583,6 +583,7 @@
 "verticalMarqueeTitle": {"keys":["text","title","subtitle","label","color","accentColor","size"]},
 "verticalStack": {"keys":["text","title","color","accentColor","size"],"draws":"Three staggered lines, alternating alignment"},
 "verticalTitle": {"keys":["text","title","subtitle","label","color","accentColor","size"]},
+"videoClip": {"keys":["at","atSeconds","fps","frames","speed"],"defaults":{"fps":24},"draws":"Footage played frame by frame from import_video's still frames: cover / contain box, slow drift, dim for text"},
 "vignetteBreath": {"keys":["color","accentColor"]},
 "vignetteDim": {"keys":["dimness"],"defaults":{"dimness":0.55}},
 "vignettePulse": {"keys":["color","accentColor"]},

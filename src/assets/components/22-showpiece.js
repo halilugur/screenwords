@@ -14,7 +14,8 @@
 
 const SP_IDS = [
   'heroTitle', 'kineticType', 'odometer', 'statBars', 'screenTour',
-  'chatStream', 'particleText', 'physicsTags', 'globeArcs', 'deviceShowcase'
+  'chatStream', 'particleText', 'physicsTags', 'globeArcs', 'deviceShowcase',
+  'videoClip'
 ];
 const SP_COMPONENT_SET = new Set(SP_IDS);
 const SP_FONT = '"Mona Sans", "Space Grotesk", "Montserrat", sans-serif';
@@ -990,6 +991,53 @@ function spDeviceShowcase(ctx, W, H, time, c, p, GA, opts, u) {
   ctx.restore();
 }
 
+/* ---------- 11. videoClip ---------- */
+/* Footage (an AI-generated clip, B-roll) played frame by frame from the
+   still frames import_video wrote: the frame for any time is known, so the
+   render stays deterministic. Fills its box (cover) or fits it (contain),
+   drifts in slowly (kenBurns) and can be dimmed under text. */
+function spVideoClip(ctx, W, H, time, c, p, GA, opts, u) {
+  const frames = Array.isArray(p.frames) ? p.frames.filter(f => typeof f === 'string') : [];
+  const fps = Math.max(1, ecN(p.fps, 24));
+  const speed = ecN(p.speed, 1);
+  const t0 = spAt(opts, c, p.at != null ? p.at : p.atSeconds, 0);
+  const el = time - t0;
+  if (el < 0 || !frames.length) return;
+  let i = Math.floor(el * fps * speed + 1e-6);
+  i = p.loop ? ((i % frames.length) + frames.length) % frames.length : Math.min(frames.length - 1, Math.max(0, i));
+  const img = getImage(frames[i]);
+  /* the box: full frame unless width / height (0..1 of the frame) are given */
+  const pos = ecXY(p, W, H, 0.5, 0.5);
+  const bw = ecN(p.width, 1) * W, bh = ecN(p.height, ecN(p.width, 0) ? ecN(p.width, 1) * W * 9 / 16 / H : 1) * H;
+  const radius = ecN(p.radius, bw >= W - 1 ? 0 : 28) * u;
+  const x = pos.x - bw / 2, y = pos.y - bh / 2;
+  ctx.save();
+  ecAlpha(ctx, GA, 1);
+  spRoundRect(ctx, x, y, bw, bh, radius);
+  ctx.clip();
+  if (img) {
+    const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    const fit = ecS(p.fit, 'cover');
+    const sc = (fit === 'contain' ? Math.min(bw / iw, bh / ih) : Math.max(bw / iw, bh / ih));
+    const dur = Math.max(0.1, ecN(c.end, t0 + 5) - t0);
+    const kb = p.kenBurns === false ? 1 : 1 + ecN(p.zoom, 0.08) * spInOut(el / dur);
+    const dw = iw * sc * kb, dh = ih * sc * kb;
+    const fx = ecN(p.focusX, 0.5), fy = ecN(p.focusY, 0.5);
+    ctx.drawImage(img, pos.x - dw * fx, pos.y - dh * fy, dw, dh);
+  } else {
+    ctx.fillStyle = '#000000'; ctx.fillRect(x, y, bw, bh);
+  }
+  const dim = ecClamp(ecN(p.dim, 0), 0, 1);
+  if (dim > 0) {
+    /* darker toward the bottom, where captions and titles sit */
+    const g = ctx.createLinearGradient(0, y, 0, y + bh);
+    g.addColorStop(0, 'rgba(0,0,0,' + (dim * 0.45) + ')');
+    g.addColorStop(1, 'rgba(0,0,0,' + dim + ')');
+    ctx.fillStyle = g; ctx.fillRect(x, y, bw, bh);
+  }
+  ctx.restore();
+}
+
 function drawShowpiece(ctx, W, H, time, prog, c, p, GA, opts) {
   const u = Math.min(W, H) / 1080;
   ctx.save();
@@ -1005,6 +1053,7 @@ function drawShowpiece(ctx, W, H, time, prog, c, p, GA, opts) {
       case 'physicsTags': spPhysicsTags(ctx, W, H, time, c, p, GA, opts, u); break;
       case 'globeArcs': spGlobeArcs(ctx, W, H, time, c, p, GA, opts, u); break;
       case 'deviceShowcase': spDeviceShowcase(ctx, W, H, time, c, p, GA, opts, u); break;
+      case 'videoClip': spVideoClip(ctx, W, H, time, c, p, GA, opts, u); break;
     }
   } finally {
     ctx.restore();

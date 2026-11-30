@@ -211,6 +211,7 @@ pub const CATALOG: &[(&str, &[&str])] = &[
         &[
             "heroTitle", "kineticType", "odometer", "statBars", "screenTour",
             "chatStream", "particleText", "physicsTags", "globeArcs", "deviceShowcase",
+            "videoClip",
         ],
     ),
 ];
@@ -490,7 +491,7 @@ mod tests {
     #[test]
     fn catalog_carries_the_extra_component_pack() {
         let ids = all_ids();
-        assert_eq!(ids.len(), 612, "68 original + 232 pack + 300 pack 3 components + the conversation and story scenes + 10 showpieces");
+        assert_eq!(ids.len(), 613, "68 original + 232 pack + 300 pack 3 components + the conversation and story scenes + 11 showpieces");
         let mut sorted = ids.clone();
         sorted.sort_unstable();
         for pair in sorted.windows(2) {
