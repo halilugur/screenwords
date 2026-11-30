@@ -66,9 +66,9 @@ Usage:
       SCREENWORDS_MCP_URL.
   screenwords call [--project DIR [--create] [--format=16:9]] <tool> [json | @file.json]
       Call one MCP tool and print the JSON result: on the running app, or with
-      --project on a bundle no editor has open (loaded, changed, written back;
-      render_video waits for the MP4). --create makes a blank bundle when there
-      is none. A string value that reads @file:PATH in the arguments is replaced by
+      --project on a bundle directly (loaded, changed, written back;
+      render_video waits for the MP4; an editor that has the bundle open
+      takes the change). --create makes a blank bundle when there is none. A string value that reads @file:PATH in the arguments is replaced by
       that file's text (relative to the arguments file, else to the current
       folder), so a scene's HTML and CSS can live in files of their own.
   screenwords --help | --version

@@ -65,6 +65,7 @@ impl Ui {
 /// HEAD is served by running the GET route and returning its headers with the
 /// body stripped, as HTTP requires.
 pub fn handle(ui: &Ui, request: &Request) -> Response {
+    crate::server::follow_disk(&ui.place, &ui.document);
     let is_head = request.method == "HEAD";
     let shadow;
     let effective = if is_head {

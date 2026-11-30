@@ -218,7 +218,7 @@ const TOOLS: &[ToolSpec] = &[
     ToolSpec { name: "get_task", description: "A background task (render_video starts one): {taskId, waitSeconds? (≤ 60, wait for it to finish first)} returns status working | completed | failed, progress {done, total, percent}, elapsedSeconds, and result or error once done. Without taskId: every recent task." },
     ToolSpec { name: "preview_frames", description: "LOOK at the film before rendering it: draws moments exactly as render_video would and returns sheet (one PNG with every moment side by side, each under its time — open it), frames [{time, path, detail, components [{id, componentId, box}]}], problems (a component runs off the frame or sits against its edge — unless its params say bleed: true — painted nothing, or threw; read from the pixels each component really painted) overlaps (two placed components covering each other) and sparse (frames that are mostly bare backdrop: detail, the share of the drawn frame with anything on it, below 22 % — add a picture made for the topic or a bigger visual). times? [seconds]; without it, one moment inside every distinct stretch of the film. A few seconds per call: check after every round of edits, fix, look again. elements: true adds, for every HTML scene, the box of each piece it shows in the scene's own 1080-wide pixels (the units its CSS is written in): check an alignment or a gap by comparing numbers instead of reading the picture. name keeps this look's sheet apart from the next one." },
     ToolSpec { name: "import_image", description: "Bring a picture into the project: page (an http(s) URL — a screenshot of the real page, width? x height? CSS px at scale? 2, full? for the whole page), url (an image URL) or file (a local image). Saved under media/ in the project; returns src (e.g. media/home.png) for imageOverlay {src} or, in a code overlay, sw.image(ctx, params.image, x, y, w, h, {radius, fit, focus, zoom})." },
-    ToolSpec { name: "import_audio", description: "Bring a recorded or generated sound into the film: file (any format ffmpeg reads; it is converted to 48 kHz WAV, music keeping its stereo, and embedded as a data URI), role voice | music | sfx (default voice), start? seconds, gainDB?, name?. A voice becomes the transcript's audio and, unless align is false, its words are timed to it (align_transcript); the film is lengthened to fit. Music takes the place of the music there (replace: false keeps both), runs to the end of the film and fades out (fadeIn 0.3 s, fadeOut 1.8 s unless given), and its beat is measured from the recording so snap_cuts_to_beats and set_scenes can cut on it: bpm (the tempo it was made at, when known) narrows the search, bpm with firstBeat is taken as told. Returns assetId, eventId, durationSeconds, the alignment (voice) or bpm, firstBeat, beatClarity and fullUntilSeconds (music: where it ends or fades for good — it should outlast the voice). A new voice takes the place of the narration already in the film, whose embedded audio leaves the project (replace: false keeps both)." },
+    ToolSpec { name: "import_audio", description: "Bring a recorded or generated sound into the film: file (any format ffmpeg reads; it is converted to 48 kHz WAV, music keeping its stereo, and kept as a file under the project's media/, so project.json stays small), role voice | music | sfx (default voice), start? seconds, gainDB?, name?. A voice becomes the transcript's audio and, unless align is false, its words are timed to it (align_transcript); the film is lengthened to fit. Music takes the place of the music there (replace: false keeps both), runs to the end of the film and fades out (fadeIn 0.3 s, fadeOut 1.8 s unless given), and its beat is measured from the recording so snap_cuts_to_beats and set_scenes can cut on it: bpm (the tempo it was made at, when known) narrows the search, bpm with firstBeat is taken as told. Returns assetId, eventId, durationSeconds, the alignment (voice) or bpm, firstBeat, beatClarity and fullUntilSeconds (music: where it ends or fades for good — it should outlast the voice). A new voice takes the place of the narration already in the film, whose embedded audio leaves the project (replace: false keeps both)." },
     ToolSpec { name: "import_video", description: "Bring footage into the film (an AI-generated clip, B-roll): file (any format ffmpeg reads), fps? (default 24), width? (default 1080), start? / duration? seconds (at most 20 s are kept). The clip is written as still frames under media/<name>/ and played frame by frame by the videoClip component (deterministic in renders, embedded on export). Returns frames (the src list), fps, durationSeconds, width, height, and the add_component call to place it." },
     ToolSpec { name: "align_transcript", description: "Time the transcript's words to their audio: Whisper (the local `whisper` command, model? default base, language? default the transcript's) hears the voice, and its words — misspelled, split or merged as they may be — are aligned letter by letter onto the words you wrote, so captions and word anchors land on the voice. Or pass words [{text, start, end}] from another recognizer. sayAs {written: reading} gives words the voice was told to say otherwise (ChatGPT read as Çet Ci Pi Ti), so they match as said. Returns coverage (share of letters paired), interpolatedWords and differences [{wordId, at, written, said?, heard, agreement, distance}]: every word heard otherwise than written — the voice misread it or the recognizer misheard it (numbers said as words come back as digits); listen to those, and re-record the lines that are really wrong." },
     ToolSpec { name: "undo", description: "One undo step; expectLabel? refuses unless the step has this label." },
@@ -464,6 +464,7 @@ pub fn handle_mcp(server: &Arc<McpServer>, request: &Request) -> Response {
     if token != server.token {
         return Response::text(403, "HTTP 403: check the token / URL");
     }
+    follow_disk(&server.place, &server.document);
     let body = match String::from_utf8(request.body.clone()).ok().and_then(|s| Value::parse(&s).ok()) {
         Some(v) => v,
         None => return Response::text(400, "Bad Request: body is not JSON-RPC"),
@@ -539,6 +540,24 @@ pub fn handle_mcp(server: &Arc<McpServer>, request: &Request) -> Response {
             }
         }
         other => Response::json(200, rpc_error(&id, -32601, &format!("unknown method {other}"))),
+    }
+}
+
+/// When another process changed the bundle (`screenwords call --project`
+/// while the editor has it open), the open document takes that state: the
+/// revision on disk is ahead of its own. Its undo history starts over.
+pub fn follow_disk(place: &Place, document: &Mutex<Document>) {
+    let Some(bundle) = place.lock().unwrap().clone() else { return };
+    let on_disk = std::fs::read_to_string(bundle.join("revision.json"))
+        .ok()
+        .and_then(|text| Value::parse(&text).ok())
+        .and_then(|v| v.get("revision").and_then(Value::as_i64))
+        .unwrap_or(0) as u64;
+    let mut doc = document.lock().unwrap();
+    if on_disk > doc.revision() {
+        if let Ok(project) = crate::project::load_bundle(&bundle) {
+            *doc = Document::new(project);
+        }
     }
 }
 
@@ -1161,7 +1180,7 @@ pub(crate) fn call_tool(server: &McpServer, doc: &mut Document, name: &str, args
                     crate::rational::RationalTime::from_seconds(total, 1000).to_json(),
                 );
             }
-            doc.project_mut().root = root;
+            doc.set_root(root);
             // One bed per film: asking again with speech re-made adds none.
             let has_music = doc.project().tracks().iter().any(|t| t.audio_events().iter().any(|e| e.get("role").and_then(Value::as_str) == Some("music")));
             if let Some(mood) = bed.filter(|_| !has_music) {
@@ -1196,7 +1215,7 @@ pub(crate) fn call_tool(server: &McpServer, doc: &mut Document, name: &str, args
             Ok(r)
         }
         "import_audio" => {
-            let r = import_audio(doc, args)?;
+            let r = import_audio(doc, server.bundle().as_deref(), args)?;
             persist(server, doc);
             Ok(r)
         }
@@ -1207,7 +1226,7 @@ pub(crate) fn call_tool(server: &McpServer, doc: &mut Document, name: &str, args
             import_video(&base, args)
         }
         "align_transcript" => {
-            let r = align_transcript(doc, args)?;
+            let r = align_transcript(doc, server.bundle().as_deref(), args)?;
             persist(server, doc);
             Ok(r)
         }
@@ -1743,7 +1762,26 @@ fn slug(text: &str) -> String {
 }
 
 /// import_audio: a sound file embedded as an asset and placed on its track.
-fn import_audio(doc: &mut Document, args: &Value) -> Result<Value, EditError> {
+/// A recording's place in a project: a file under the bundle's media/ (named
+/// after its content, so a re-import of other sound never overwrites what an
+/// undo step still points at), or embedded when the project is not on disk.
+fn audio_source(base: Option<&std::path::Path>, name: &str, wav: &[u8]) -> Result<Value, String> {
+    let mut source = Value::obj();
+    match base {
+        Some(base) => {
+            // FNV-1a over the bytes: eight hex digits tell two recordings apart.
+            let hash = wav.iter().fold(0xcbf29ce484222325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x100000001b3));
+            let file = format!("media/{}-{:08x}.wav", slug(name), hash as u32);
+            let path = base.join(&file);
+            std::fs::create_dir_all(base.join("media")).and_then(|_| std::fs::write(&path, wav)).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+            source.set("path", Value::str(&file));
+        }
+        None => source.set("dataUri", Value::str(&format!("data:audio/wav;base64,{}", crate::render::base64_encode(wav)))),
+    }
+    Ok(source)
+}
+
+fn import_audio(doc: &mut Document, base: Option<&std::path::Path>, args: &Value) -> Result<Value, EditError> {
     let file = args.get("file").and_then(Value::as_str).ok_or_else(|| bad("file", "required: a local audio file"))?;
     let path = std::path::Path::new(file);
     let role = args.get("role").and_then(Value::as_str).unwrap_or("voice");
@@ -1795,9 +1833,7 @@ fn import_audio(doc: &mut Document, args: &Value) -> Result<Value, EditError> {
     asset.set("kind", Value::str("audio"));
     asset.set("name", Value::str(&name));
     asset.set("duration", dur.clone());
-    let mut source = Value::obj();
-    source.set("dataUri", Value::str(&format!("data:audio/wav;base64,{}", crate::render::base64_encode(&wav))));
-    asset.set("source", source);
+    asset.set("source", audio_source(base, &name, &wav).map_err(|m| bad("file", m))?);
     let mut assets: Vec<Value> = root.get("assets").and_then(Value::as_array).map(|a| a.to_vec()).unwrap_or_default();
     assets.push(asset);
     root.set("assets", Value::Array(assets));
@@ -1868,7 +1904,7 @@ fn import_audio(doc: &mut Document, args: &Value) -> Result<Value, EditError> {
     if let Some(settings) = root.get_mut("settings") {
         settings.set("targetDuration", crate::rational::RationalTime::from_seconds(target, 1000).to_json());
     }
-    doc.project_mut().root = root;
+    doc.set_root(root);
     let mut r = Value::obj();
     r.set("assetId", Value::str(&asset_id));
     r.set("eventId", Value::str(&event_id));
@@ -1896,7 +1932,7 @@ fn import_audio(doc: &mut Document, args: &Value) -> Result<Value, EditError> {
                 a.set(k, v.clone());
             }
         }
-        match align_transcript(doc, &a) {
+        match align_transcript(doc, base, &a) {
             Ok(al) => r.set("alignment", al),
             Err(e) => {
                 let mut al = Value::obj();
@@ -1989,7 +2025,7 @@ fn jpeg_size(path: &std::path::Path) -> Option<(i64, i64)> {
 }
 
 /// align_transcript: the transcript's words timed to their audio.
-fn align_transcript(doc: &mut Document, args: &Value) -> Result<Value, EditError> {
+fn align_transcript(doc: &mut Document, base: Option<&std::path::Path>, args: &Value) -> Result<Value, EditError> {
     let project = doc.project();
     let (ids, script): (Vec<String>, Vec<String>) = project
         .transcripts()
@@ -2032,13 +2068,10 @@ fn align_transcript(doc: &mut Document, args: &Value) -> Result<Value, EditError
             .or_else(|| voice_event.as_ref().and_then(|e| e.get("assetId").and_then(Value::as_str).map(str::to_string)))
             .ok_or_else(|| bad("assetId", "no voice audio in the project (import_audio or synthesize_speech first)"))?;
         let offset = voice_event.as_ref().and_then(|e| e.get("start")).and_then(crate::rational::RationalTime::from_json).map(|r| r.seconds()).unwrap_or(0.0);
-        let uri = project.root.get("assets").and_then(Value::as_array)
-            .and_then(|a| a.iter().find(|x| x.get("id").and_then(Value::as_str) == Some(asset_id.as_str())))
-            .and_then(|a| a.get("source")).and_then(|s| s.get("dataUri")).and_then(Value::as_str)
-            .ok_or_else(|| bad("assetId", format!("asset '{asset_id}' has no embedded audio")))?;
-        let (_, bytes) = crate::audio::data_uri(uri).ok_or_else(|| bad("assetId", "the asset's data URI does not decode"))?;
+        let voice = project.asset(&asset_id).and_then(|asset| crate::audio::recorded(asset, base))
+            .ok_or_else(|| bad("assetId", format!("asset '{asset_id}' has no audio that can be read")))?;
         let tmp = temp_path("align", "wav");
-        std::fs::write(&tmp, &bytes).map_err(|e| bad("assetId", format!("temp file: {e}")))?;
+        std::fs::write(&tmp, &voice.bytes).map_err(|e| bad("assetId", format!("temp file: {e}")))?;
         let language = args.get("language").and_then(Value::as_str).map(str::to_string)
             .or_else(|| project.transcripts().first().and_then(|t| t.get("language")).and_then(Value::as_str).map(str::to_string))
             .unwrap_or_else(|| "en".into());
@@ -2061,7 +2094,7 @@ fn align_transcript(doc: &mut Document, args: &Value) -> Result<Value, EditError
     if let Some(settings) = root.get_mut("settings") {
         settings.set("targetDuration", crate::rational::RationalTime::from_seconds(target, 1000).to_json());
     }
-    doc.project_mut().root = root;
+    doc.set_root(root);
     let mut r = Value::obj();
     r.set("words", Value::Int(spans.len() as i64));
     r.set("recognizer", Value::str(&recognizer));
@@ -2324,10 +2357,12 @@ mod tests {
         let ev = &voice.audio_events()[0];
         assert_eq!(ev.get("assetId").and_then(Value::as_str), Some(asset.as_str()));
         assert_eq!(crate::rational::RationalTime::from_json(ev.get("start").unwrap()).unwrap().seconds(), 0.5);
-        let uri = p.root.get("assets").and_then(Value::as_array).unwrap().iter()
-            .find(|x| x.get("id").and_then(Value::as_str) == Some(asset.as_str())).unwrap()
-            .get("source").and_then(|s| s.get("dataUri")).and_then(Value::as_str).unwrap().to_string();
-        assert!(uri.starts_with("data:audio/wav;base64,"));
+        // On disk the recording is a file in the bundle, not text in project.json.
+        let file = p.asset(&asset).and_then(|a| a.get("source")).and_then(|s| s.get("path")).and_then(Value::as_str).unwrap().to_string();
+        assert!(file.starts_with("media/ses-") && file.ends_with(".wav"), "{file}");
+        assert_eq!(std::fs::read(dir.join(&file)).unwrap(), std::fs::read(&wav_path).unwrap());
+        assert!(p.to_json_string().len() < 20_000, "the project stays small");
+        assert_eq!(crate::audio::narration(p, Some(&dir)).map(|s| s.bytes.len()), Some(std::fs::metadata(&wav_path).unwrap().len() as usize));
         assert_eq!(p.transcripts()[0].get("assetId").and_then(Value::as_str), Some(asset.as_str()));
         let words = Value::parse(r#"{"words":[{"text":"Bunlara","start":0.6,"end":1.1},{"text":"tokun","start":1.2,"end":1.6},{"text":"deniyor.","start":1.7,"end":2.3}]}"#).unwrap();
         let al = call_tool(&server, &mut doc, "align_transcript", &words).unwrap();
@@ -2426,6 +2461,28 @@ mod tests {
         assert_eq!(music[0].get("toEnd").and_then(Value::as_bool), Some(true));
         assert_eq!(music[0].get("fadeOut").and_then(crate::rational::RationalTime::from_json).map(|t| t.seconds()), Some(1.8));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_open_editor_takes_what_another_process_wrote_to_its_bundle() {
+        let bundle = std::env::temp_dir().join(format!("sw-follow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&bundle);
+        create_bundle(&bundle, true).unwrap();
+        let open = Arc::new(Mutex::new(Document::new(crate::project::load_bundle(&bundle).unwrap())));
+        let (server, _) = McpServer::new_shared(open.clone(), Some(bundle.clone()));
+        let text = Value::parse(r#"{"text":"Bir iki üç.","language":"tr"}"#).unwrap();
+        call_on_bundle(&bundle, "author_transcript", &text).unwrap();
+        assert!(open.lock().unwrap().project().transcripts().iter().all(|t| t.get("words").and_then(Value::as_array).map_or(true, |w| w.is_empty())), "not seen yet");
+        follow_disk(&server.place, &open);
+        let doc = open.lock().unwrap();
+        assert_eq!(doc.revision(), 2);
+        assert_eq!(doc.project().transcripts()[0].get("words").and_then(Value::as_array).map(|w| w.len()), Some(3), "the editor now shows the other process's words");
+        drop(doc);
+        // its own, newer state is never replaced by an older file
+        open.lock().unwrap().set_root(crate::project::load_bundle(&bundle).unwrap().root);
+        follow_disk(&server.place, &open);
+        assert_eq!(open.lock().unwrap().revision(), 3);
+        let _ = std::fs::remove_dir_all(&bundle);
     }
 
     #[test]

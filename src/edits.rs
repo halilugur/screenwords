@@ -242,6 +242,15 @@ impl Document {
         self.project.revision
     }
 
+    /// A change made outside the edit engine (imported audio, measured word
+    /// times): the project takes the new root and its revision moves on, so
+    /// everything watching the revision sees that it changed. It is not an
+    /// undo step.
+    pub fn set_root(&mut self, root: Value) {
+        self.project.root = root;
+        self.project.revision += 1;
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo_stack.is_empty()
     }

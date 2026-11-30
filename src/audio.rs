@@ -619,8 +619,9 @@ pub fn asset_path(src: &str, base: Option<&Path>) -> PathBuf {
     }
 }
 
-/// An asset's recorded audio: embedded (the normal case) or a file.
-fn recorded(asset: &Value, base: Option<&Path>) -> Option<Sound> {
+/// An asset's recorded audio: a file in the bundle (what import_audio
+/// writes) or embedded in the project.
+pub(crate) fn recorded(asset: &Value, base: Option<&Path>) -> Option<Sound> {
     let source = asset.get("source")?;
     if let Some((mime, bytes)) = source.get("dataUri").and_then(Value::as_str).and_then(data_uri) {
         return Some(Sound { mime, bytes });
