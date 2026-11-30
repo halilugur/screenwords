@@ -18,7 +18,12 @@
  *
  *   { width, height, duration, sheet, frames: [{ time, path, components:
  *     [{ id, componentId, box: {x, y, w, h} | null, cover, start, end,
- *        bleed, settled?: {x, y, w, h}, error? }] }] }
+ *        bleed, settled?: {x, y, w, h}, error? }], detail }] }
+ *
+ * detail is the share of the drawn frame (the canvas, so without the
+ * captions) that has anything on it: the frame is cut into a grid and a
+ * cell counts as empty when it is flat and the colour of the frame's own
+ * background. A title alone on a plain backdrop scores low.
  *
  * settled is the same component's box 0.9 s later, when it is still on
  * screen then: entrances overshoot (springs, pops, particles flying in),
@@ -132,6 +137,34 @@ const PAGE_MEASURE = `(() => {
   };
 })()`;
 
+/* In the page: how much of the drawn frame has something on it (0-1). */
+const PAGE_DETAIL = `(() => {
+  try {
+    const src = document.getElementById('scene-canvas');
+    const GW = 27, GH = Math.max(1, Math.round(27 * src.height / src.width)), CS = 8;
+    const c = new OffscreenCanvas(GW * CS, GH * CS), o = c.getContext('2d', { willReadFrequently: true });
+    o.drawImage(src, 0, 0, GW * CS, GH * CS);
+    const px = o.getImageData(0, 0, GW * CS, GH * CS).data;
+    const cells = [];
+    for (let gy = 0; gy < GH; gy++) for (let gx = 0; gx < GW; gx++) {
+      let s = 0, s2 = 0, n = 0;
+      for (let y = gy * CS; y < (gy + 1) * CS; y++) for (let x = gx * CS; x < (gx + 1) * CS; x++) {
+        const i = (y * GW * CS + x) * 4, l = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+        s += l; s2 += l * l; n++;
+      }
+      const m = s / n;
+      cells.push({ m, sd: Math.sqrt(Math.max(0, s2 / n - m * m)) });
+    }
+    /* the backdrop: the most common flat-cell brightness */
+    const flat = cells.filter(q => q.sd < 5), hist = new Map();
+    for (const q of flat) { const k = Math.round(q.m / 6); hist.set(k, (hist.get(k) || 0) + 1); }
+    let bg = null, best = 0;
+    for (const [k, v] of hist) if (v > best) { best = v; bg = k * 6; }
+    const empty = cells.filter(q => q.sd < 5 && bg !== null && Math.abs(q.m - bg) < 9).length;
+    return Math.round((1 - empty / cells.length) * 1000) / 1000;
+  } catch (e) { return null; }
+})()`;
+
 /* In the page: the captured frames side by side, each under its time. */
 const PAGE_SHEET = `(async shots => {
   const imgs = await Promise.all(shots.map(async s => createImageBitmap(await (await fetch('data:image/png;base64,' + s.png)).blob())));
@@ -167,6 +200,7 @@ try {
       return true;
     })()`);
     const components = JSON.parse(await page.evaluate(`JSON.stringify(__measure(${at.toFixed(5)}))`));
+    const detail = JSON.parse(await page.evaluate(`JSON.stringify(${PAGE_DETAIL})`));
     const shot = await page.send('Page.captureScreenshot', { format: 'png', clip });
     const file = join(outDir, `${name}-${String(Math.round(at * 1000)).padStart(6, '0')}.png`);
     writeFileSync(file, Buffer.from(shot.data, 'base64'));
@@ -183,7 +217,7 @@ try {
         if (s && s.box && row.end - later > 0.02) row.settled = s.box;
       }
     }
-    frames.push({ time: Math.round(at * 1000) / 1000, path: file, components });
+    frames.push({ time: Math.round(at * 1000) / 1000, path: file, components, detail });
     shots.push({ png: shot.data, label: at.toFixed(2) + ' s' });
   }
   const sheetData = await page.evaluate(`(${PAGE_SHEET})(${JSON.stringify(shots)})`);

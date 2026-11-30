@@ -231,6 +231,41 @@ pub fn layout_notes(frames: &[Value]) -> (Vec<String>, Vec<String>) {
     (problems.into_iter().map(|(_, t)| t).collect(), overlaps.into_iter().map(|(_, t)| t).collect())
 }
 
+/// Below this share of the drawn frame carrying anything, a frame reads as
+/// empty on a phone: a short line of text alone on a plain backdrop.
+const SPARSE_DETAIL: f64 = 0.22;
+
+/// Frames that are mostly bare backdrop (`detail` from the preview tool:
+/// the share of the canvas, captions excluded, with anything on it), each
+/// with what is on screen, so the fix is to add a picture or a bigger
+/// element, not to move things around.
+pub fn sparse_notes(frames: &[Value]) -> Vec<String> {
+    frames
+        .iter()
+        .filter_map(|f| {
+            let detail = f.get("detail").and_then(Value::as_f64)?;
+            if detail >= SPARSE_DETAIL {
+                return None;
+            }
+            let t = f.get("time").and_then(Value::as_f64).unwrap_or(0.0);
+            let on: Vec<String> = f
+                .get("components")
+                .and_then(Value::as_array)
+                .unwrap_or(&[])
+                .iter()
+                .map(seen_of)
+                .filter(|s| s.rect.is_some() && crate::catalog::category_of(&s.component_id) != Some("caption"))
+                .map(|s| s.component_id)
+                .collect();
+            Some(format!(
+                "the frame at {t}s is mostly empty ({}% of it carries anything; on screen: {}): put a picture behind it (a Scenes background or footage made for the topic) or give the moment a bigger visual",
+                (detail * 100.0).round() as i64,
+                if on.is_empty() { "nothing but the backdrop".to_string() } else { on.join(", ") }
+            ))
+        })
+        .collect()
+}
+
 static PREVIEW_BUSY: AtomicBool = AtomicBool::new(false);
 
 /// `preview_frames {times?, scale?}`: PNGs of the given moments (or of every
@@ -304,9 +339,10 @@ pub fn preview_frames(project: &crate::project::Project, base: &Path, args: &Val
         r.set("frames", Value::Array(frames.iter().map(slim_frame).collect()));
         r.set("problems", Value::Array(problems.iter().map(|p| Value::str(p)).collect()));
         r.set("overlaps", Value::Array(overlaps.iter().map(|p| Value::str(p)).collect()));
+        r.set("sparse", Value::Array(sparse_notes(&frames).iter().map(|p| Value::str(p)).collect()));
         r.set(
             "next",
-            Value::str("Open the sheet image and look at it: the boxes catch what leaves the frame, not what looks dull or crowded. box is {x, y, w, h} in 0-1 of the frame, measured from the pixels the component painted."),
+            Value::str("Open the sheet image and look at it: the boxes catch what leaves the frame and sparse catches bare frames, not what looks dull or crowded. box is {x, y, w, h} in 0-1 of the frame, measured from the pixels the component painted."),
         );
         Ok(r)
     })();
@@ -319,6 +355,9 @@ fn slim_frame(frame: &Value) -> Value {
     let mut f = Value::obj();
     f.set("time", frame.get("time").cloned().unwrap_or(Value::Null));
     f.set("path", frame.get("path").cloned().unwrap_or(Value::Null));
+    if let Some(d) = frame.get("detail").filter(|d| !d.is_null()) {
+        f.set("detail", d.clone());
+    }
     let rows = frame.get("components").and_then(Value::as_array).unwrap_or(&[]);
     f.set(
         "components",
@@ -557,6 +596,22 @@ mod tests {
         let thinned = auto_times(&Value::parse(&many).unwrap(), 12);
         assert!(thinned.len() <= 12 && thinned[0] < 2.0 && *thinned.last().unwrap() > 80.0, "{thinned:?}");
         assert_eq!(auto_times(&Value::parse(r#"{"duration": 4}"#).unwrap(), 12), vec![2.4]);
+    }
+
+    #[test]
+    fn a_bare_frame_is_called_out_with_what_is_on_it() {
+        // The first rehearsal: "Hangi kelime" alone on flat espresso.
+        let frames = vec![
+            Value::parse(r#"{"time": 23.1, "detail": 0.08, "components": [
+                {"id": "k", "componentId": "kineticType", "box": {"x": 0.3, "y": 0.35, "w": 0.4, "h": 0.05}, "cover": 0.02},
+                {"id": "c", "componentId": "kineticWords", "box": {"x": 0.2, "y": 0.78, "w": 0.6, "h": 0.03}, "cover": 0.02}]}"#).unwrap(),
+            Value::parse(r#"{"time": 2.0, "detail": 0.91, "components": []}"#).unwrap(),
+            Value::parse(r#"{"time": 4.0, "components": []}"#).unwrap(),
+        ];
+        let notes = sparse_notes(&frames);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("23.1s") && notes[0].contains("8%") && notes[0].contains("kineticType"), "{}", notes[0]);
+        assert!(!notes[0].contains("kineticWords"), "captions are not the frame's content: {}", notes[0]);
     }
 
     #[test]
