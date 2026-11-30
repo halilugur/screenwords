@@ -586,7 +586,8 @@ pub fn export_subtitles(p: &Project, args: &Value) -> Result<Value, EditError> {
             message: format!("format must be srt or vtt (got '{format}')"),
         });
     }
-    let max_chars = args.get("maxCharsPerLine").and_then(Value::as_i64).unwrap_or(42) as usize;
+    // maxChars is the documented name; maxCharsPerLine is the app's.
+    let max_chars = args.get("maxChars").or_else(|| args.get("maxCharsPerLine")).and_then(Value::as_i64).unwrap_or(42).clamp(12, 200) as usize;
     let speaker_labels = args.get("speakerLabels").and_then(Value::as_bool).unwrap_or(false);
     let range_start = args.get("start").and_then(Value::as_f64);
     let range_end = args.get("end").and_then(Value::as_f64);
@@ -598,91 +599,67 @@ pub fn export_subtitles(p: &Project, args: &Value) -> Result<Value, EditError> {
             message: "unavailable: no transcript yet".into(),
         });
     }
-    // Cues from segments when available (sentence = cue), else 7 s windows.
-    let mut cues: Vec<(f64, f64, String, Option<String>)> = Vec::new();
+    let secs = |v: Option<&Value>| RationalTime::from_json(v.unwrap_or(&Value::Null)).unwrap_or(RationalTime::ZERO).seconds();
+    let timed = |w: &Value| -> TimedWord { (secs(w.get("start")), secs(w.get("end")), w.get("text").and_then(Value::as_str).unwrap_or("").to_string()) };
+    let speaker_of = |w: &Value| w.get("speaker").and_then(Value::as_str).map(str::to_string);
+    // A sentence (segment) is one stretch of speech; without segments, 7 s
+    // windows are. Each stretch becomes as many cues as it needs to stay
+    // within two lines of max_chars.
+    let mut cues: Vec<(f64, f64, Vec<String>, Option<String>)> = Vec::new();
+    let mut stretch = |ws: &[&Value], cues: &mut Vec<(f64, f64, Vec<String>, Option<String>)>| {
+        let speaker = ws.first().and_then(|w| speaker_of(w));
+        let timed_words: Vec<TimedWord> = ws.iter().map(|w| timed(w)).collect();
+        for (s, e, lines) in split_cues(&timed_words, max_chars) {
+            cues.push((s, e, lines, speaker.clone()));
+        }
+    };
     for t in p.transcripts() {
         let seg_words: Vec<&Value> = t.get("words").and_then(Value::as_array).map(|a| a.iter().collect()).unwrap_or_default();
         let segments = t.get("segments").and_then(Value::as_array).map(<[Value]>::to_vec).unwrap_or_default();
         if !segments.is_empty() {
             for seg in &segments {
-                let ids: Vec<&str> = seg
-                    .get("wordIds")
-                    .and_then(Value::as_array)
-                    .map(|a| a.iter().filter_map(Value::as_str).collect())
-                    .unwrap_or_default();
-                let ws: Vec<&Value> = ids
-                    .iter()
-                    .filter_map(|id| {
-                        seg_words
-                            .iter()
-                            .find(|w| w.get("id").and_then(Value::as_str) == Some(id))
-                            .copied()
-                    })
-                    .collect();
+                let ids: Vec<&str> = seg.get("wordIds").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+                let ws: Vec<&Value> = ids.iter().filter_map(|id| seg_words.iter().find(|w| w.get("id").and_then(Value::as_str) == Some(id)).copied()).collect();
                 if ws.is_empty() {
-                    let start = RationalTime::from_json(seg.get("start").unwrap_or(&Value::Null)).unwrap_or(RationalTime::ZERO).seconds();
-                    let end = RationalTime::from_json(seg.get("end").unwrap_or(&Value::Null)).unwrap_or(RationalTime::ZERO).seconds();
+                    // A segment with text but no timed words: one cue, wrapped as well as two lines allow.
                     let text = seg.get("text").and_then(Value::as_str).unwrap_or("");
                     if !text.is_empty() {
-                        cues.push((start, end, text.to_string(), None));
+                        let mut lines = greedy_lines(text, max_chars);
+                        if lines.len() > 2 {
+                            let rest = lines.split_off(1).join(" ");
+                            lines.push(rest);
+                        }
+                        cues.push((secs(seg.get("start")), secs(seg.get("end")), lines, None));
                     }
                     continue;
                 }
-                let start = RationalTime::from_json(ws[0].get("start").unwrap_or(&Value::Null)).unwrap_or(RationalTime::ZERO).seconds();
-                let end = RationalTime::from_json(ws.last().unwrap().get("end").unwrap_or(&Value::Null)).unwrap_or(RationalTime::ZERO).seconds();
-                let speaker = ws[0].get("speaker").and_then(Value::as_str).map(str::to_string);
-                cues.push((start, end, ws.iter().map(|w| w.get("text").and_then(Value::as_str).unwrap_or("")).collect::<Vec<&str>>().join(" "), speaker));
+                stretch(&ws, &mut cues);
             }
         } else {
-            // Split into ≤ 7 s cues at word boundaries.
+            let raw = words_raw(&words);
             let mut chunk: Vec<&Value> = Vec::new();
-            let mut chunk_start = 0.0;
-            for w in &words_raw(&words) {
-                let ws = RationalTime::from_json(w.get("start").unwrap_or(&Value::Null)).unwrap_or(RationalTime::ZERO).seconds();
-                let we = RationalTime::from_json(w.get("end").unwrap_or(&Value::Null)).unwrap_or(RationalTime::ZERO).seconds();
-                if !chunk.is_empty() && we - chunk_start > 7.0 {
-                    let text = chunk.iter().map(|w| w.get("text").and_then(Value::as_str).unwrap_or("")).collect::<Vec<&str>>().join(" ");
-                    let speaker = chunk[0].get("speaker").and_then(Value::as_str).map(str::to_string);
-                    cues.push((chunk_start, RationalTime::from_json(chunk.last().unwrap().get("end").unwrap_or(&Value::Null)).unwrap_or(RationalTime::ZERO).seconds(), text, speaker));
-                    chunk.clear();
-                    chunk_start = ws;
-                }
-                if chunk.is_empty() {
-                    chunk_start = ws;
+            for w in &raw {
+                if let Some(first) = chunk.first() {
+                    if secs(w.get("end")) - secs(first.get("start")) > 7.0 {
+                        stretch(&chunk, &mut cues);
+                        chunk.clear();
+                    }
                 }
                 chunk.push(w);
             }
             if !chunk.is_empty() {
-                let text = chunk.iter().map(|w| w.get("text").and_then(Value::as_str).unwrap_or("")).collect::<Vec<&str>>().join(" ");
-                let speaker = chunk[0].get("speaker").and_then(Value::as_str).map(str::to_string);
-                let end = RationalTime::from_json(chunk.last().unwrap().get("end").unwrap_or(&Value::Null)).unwrap_or(RationalTime::ZERO).seconds();
-                cues.push((chunk_start, end, text, speaker));
+                stretch(&chunk, &mut cues);
             }
         }
     }
-    // Range filter + split over-long cues, wrap to ≤ 2 lines.
-    let mut filtered = Vec::new();
-    for (s, e, text, speaker) in cues {
-        if let Some(rs) = range_start {
-            if e <= rs {
-                continue;
-            }
-        }
-        if let Some(re) = range_end {
-            if s >= re {
-                continue;
-            }
-        }
-        filtered.push((s, e, text, speaker));
-    }
+    cues.retain(|(s, e, _, _)| range_start.map_or(true, |rs| *e > rs) && range_end.map_or(true, |re| *s < re));
     let mut out = String::new();
     if format == "vtt" {
         out.push_str("WEBVTT\n\n");
     }
     let mut n = 0;
-    for (s, e, text, speaker) in filtered {
+    for (s, e, mut lines, speaker) in cues {
         n += 1;
-        let mut lines = wrap_lines(&text, max_chars, 2);
         if lines.is_empty() {
             lines.push(String::new());
         }
@@ -694,11 +671,7 @@ pub fn export_subtitles(p: &Project, args: &Value) -> Result<Value, EditError> {
         if format == "srt" {
             out.push_str(&format!("{n}\n{} --> {}\n", srt_time(s), srt_time(e)));
         } else {
-            out.push_str(&format!(
-                "{} --> {}\n",
-                srt_time(s).replace(',', "."),
-                srt_time(e).replace(',', ".")
-            ));
+            out.push_str(&format!("{} --> {}\n", srt_time(s).replace(',', "."), srt_time(e).replace(',', ".")));
         }
         out.push_str(&lines.join("\n"));
         out.push_str("\n\n");
@@ -707,6 +680,42 @@ pub fn export_subtitles(p: &Project, args: &Value) -> Result<Value, EditError> {
     result.set("cueCount", Value::Int(n));
     result.set("text", Value::Str(out));
     Ok(result)
+}
+
+/// A word with its time: start, end, text.
+type TimedWord = (f64, f64, String);
+
+/// One stretch of speech as cues of at most two lines of `max_chars`: as few
+/// cues as fit, of even length (never a last cue of one stray word), each
+/// timed from its first word to its last.
+fn split_cues(words: &[TimedWord], max_chars: usize) -> Vec<(f64, f64, Vec<String>)> {
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let total: usize = words.iter().map(|w| w.2.chars().count() + 1).sum();
+    let mut count = total.div_ceil(2 * max_chars).max(1);
+    loop {
+        // Cut where the running length passes each k-th share of the whole.
+        let mut cues: Vec<Vec<&TimedWord>> = vec![Vec::new()];
+        let mut run = 0usize;
+        for w in words {
+            let len = w.2.chars().count() + 1;
+            let share = total * cues.len() / count;
+            if !cues.last().unwrap().is_empty() && cues.len() < count && run + len / 2 > share {
+                cues.push(Vec::new());
+            }
+            cues.last_mut().unwrap().push(w);
+            run += len;
+        }
+        let wrapped: Vec<(f64, f64, Vec<String>)> = cues
+            .iter()
+            .map(|c| (c[0].0, c.last().unwrap().1, greedy_lines(&c.iter().map(|w| w.2.as_str()).collect::<Vec<_>>().join(" "), max_chars)))
+            .collect();
+        if wrapped.iter().all(|(_, _, lines)| lines.len() <= 2) || count >= words.len() {
+            return wrapped;
+        }
+        count += 1;
+    }
 }
 
 fn words_raw<'a>(words: &'a [Word<'a>]) -> Vec<&'a Value> {
@@ -718,13 +727,14 @@ fn srt_time(t: f64) -> String {
     format!("{:02}:{:02}:{:02},{:03}", ms / 3_600_000, (ms / 60_000) % 60, (ms / 1000) % 60, ms % 1000)
 }
 
-fn wrap_lines(text: &str, max_chars: usize, max_lines: usize) -> Vec<String> {
+/// Words packed into lines of at most `max_chars` (a longer single word
+/// keeps its own line).
+fn greedy_lines(text: &str, max_chars: usize) -> Vec<String> {
     let mut lines = Vec::new();
     let mut current = String::new();
     for word in text.split_whitespace() {
         if current.chars().count() + word.chars().count() + 1 > max_chars && !current.is_empty() {
-            lines.push(current.clone());
-            current.clear();
+            lines.push(std::mem::take(&mut current));
         }
         if !current.is_empty() {
             current.push(' ');
@@ -733,14 +743,6 @@ fn wrap_lines(text: &str, max_chars: usize, max_lines: usize) -> Vec<String> {
     }
     if !current.is_empty() {
         lines.push(current);
-    }
-    // Hard cap at 2 lines: merge the overflow into the last line.
-    if lines.len() > max_lines {
-        let kept: Vec<String> = lines.drain(..max_lines - 1).collect();
-        let rest = lines.join(" ");
-        let mut out = kept;
-        out.push(rest);
-        return out;
     }
     lines
 }
@@ -845,6 +847,37 @@ mod tests {
         let results = r.get("results").unwrap().as_array().unwrap();
         assert_eq!(results.len(), 1);
         assert!(results[0].get("cutRange").is_some());
+    }
+
+    #[test]
+    fn a_long_sentence_becomes_several_two_line_cues() {
+        // A deep-dive's first sentence came out as one cue whose second line
+        // was 75 characters: the overflow was merged into the last line, and
+        // the documented maxChars was not even read.
+        let mut d = crate::edits::Document::new(crate::server::blank_project("Alt", false));
+        let text = "Dört yıl önce, iki bin yirmi iki Kasım'ının son gününde, internete ChatGPT adında bir sohbet programı çıktı. Kısa bir cümle.";
+        let mut a = Value::obj();
+        a.set("text", Value::str(text));
+        a.set("language", Value::str("tr"));
+        d.apply_edits(None, None, &[crate::edits::EditOp::new("author_transcript", a)]).unwrap();
+        let mut args = Value::obj();
+        args.set("maxChars", Value::Int(42));
+        let r = export_subtitles(d.project(), &args).unwrap();
+        let srt = r.get("text").and_then(Value::as_str).unwrap();
+        let cues: Vec<Vec<&str>> = srt.trim().split("\n\n").map(|c| c.lines().skip(2).collect()).collect();
+        assert_eq!(cues.len(), 3, "{srt}");
+        for lines in &cues {
+            assert!(lines.len() <= 2, "{lines:?}");
+            assert!(lines.iter().all(|l| l.chars().count() <= 42), "{lines:?}");
+        }
+        assert!(cues[..2].iter().all(|c| c.join(" ").split_whitespace().count() >= 4), "no stray last word: {cues:?}");
+        assert_eq!(cues.iter().flatten().copied().collect::<Vec<_>>().join(" "), text, "every word once, in order");
+        // times: cues follow each other without overlap
+        let times: Vec<&str> = srt.lines().filter(|l| l.contains("-->")).collect();
+        assert!(times.windows(2).all(|w| w[0].split(" --> ").nth(1).unwrap() <= w[1].split(" --> ").next().unwrap()), "{times:?}");
+        // a narrower line asks for more cues
+        args.set("maxChars", Value::Int(20));
+        assert!(export_subtitles(d.project(), &args).unwrap().get("cueCount").and_then(Value::as_i64).unwrap() > 3);
     }
 
     #[test]
