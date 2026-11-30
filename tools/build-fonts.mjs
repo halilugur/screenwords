@@ -6,8 +6,10 @@
  *   node tools/build-fonts.mjs
  *
  * Sources are the Google Fonts CSS API (all families are OFL / Apache-2.0).
- * Only the latin subset is kept; the variable fonts cover every weight the
- * renderer asks for.
+ * The latin and latin-ext subsets are kept (latin-ext carries Turkish İ ı Ğ ğ
+ * Ş ş and the rest of Central European Latin), each with its unicode-range so
+ * the browser picks the right file per character; the variable fonts cover
+ * every weight the renderer asks for.
  */
 import { writeFileSync, mkdirSync } from 'node:fs';
 
@@ -29,19 +31,21 @@ async function css2(query) {
   return res.text();
 }
 
-/* Each @font-face block lists unicode-range subsets; keep the latin one. */
+/* Each @font-face block lists unicode-range subsets; keep latin and latin-ext. */
 function latinBlocks(css) {
   const blocks = css.split('@font-face').slice(1);
   const kept = [];
   for (const b of blocks) {
     const range = /unicode-range:\s*([^;]+);/.exec(b);
     if (!range) continue;
-    if (!/U\+0000-00FF/.test(range[1])) continue;   // latin
+    const latin = /U\+0000-00FF/.test(range[1]);
+    const latinExt = /U\+0100-02[0-9A-F]{2}/.test(range[1]);   // latin-ext (İ U+0130, Ğ U+011E, Ş U+015E…)
+    if (!latin && !latinExt) continue;
     const url = /url\((https:[^)]+)\)/.exec(b);
     const weight = /font-weight:\s*([^;]+);/.exec(b);
     const style = /font-style:\s*([^;]+);/.exec(b);
     if (!url) continue;
-    kept.push({ url: url[1], weight: weight ? weight[1].trim() : '400', style: style ? style[1].trim() : 'normal' });
+    kept.push({ url: url[1], weight: weight ? weight[1].trim() : '400', style: style ? style[1].trim() : 'normal', range: range[1].trim() });
   }
   return kept;
 }
@@ -56,9 +60,9 @@ for (const [family, query] of FAMILIES) {
     const res = await fetch(face.url);
     if (!res.ok) throw new Error(`${family}: woff2 HTTP ${res.status}`);
     const b64 = Buffer.from(await res.arrayBuffer()).toString('base64');
-    console.log(`${family} ${face.weight} ${face.style}: ${Math.round(b64.length / 1024)} KB base64`);
+    console.log(`${family} ${face.weight} ${face.style} [${face.range.slice(0, 24)}…]: ${Math.round(b64.length / 1024)} KB base64`);
     out.push(
-      `@font-face { font-family: "${family}"; font-style: ${face.style}; font-weight: ${face.weight}; font-display: block; src: url(data:font/woff2;base64,${b64}) format("woff2"); }`
+      `@font-face { font-family: "${family}"; font-style: ${face.style}; font-weight: ${face.weight}; font-display: block; src: url(data:font/woff2;base64,${b64}) format("woff2"); unicode-range: ${face.range}; }`
     );
   }
 }

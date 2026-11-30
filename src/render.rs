@@ -411,6 +411,37 @@ mod tests {
     }
 
     #[test]
+    fn every_family_covers_turkish_letters() {
+        // Turkish İ (U+0130), Ğ ğ (U+011E/F) and Ş ş (U+015E/F) live in the
+        // latin-ext subset; without it the browser draws them from a fallback
+        // face and "BİLMEDİĞİN" renders in two fonts with broken spacing.
+        // Each family must ship a face whose unicode-range covers them.
+        fn covers(range: &str, cp: u32) -> bool {
+            range.split(',').any(|part| {
+                let part = part.trim().trim_start_matches("U+");
+                let (a, b) = part.split_once('-').unwrap_or((part, part));
+                match (u32::from_str_radix(a, 16), u32::from_str_radix(b, 16)) {
+                    (Ok(a), Ok(b)) => (a..=b).contains(&cp),
+                    _ => false,
+                }
+            })
+        }
+        for family in ["Mona Sans", "Montserrat", "Space Grotesk", "Cinzel", "Outfit"] {
+            let needle = format!("font-family: \"{family}\"");
+            let ranges: Vec<&str> = FONTS
+                .lines()
+                .filter(|l| l.contains(&needle))
+                .filter_map(|l| l.split("unicode-range:").nth(1))
+                .map(|r| r.trim_end_matches(|c| c == '}' || c == ' ' || c == ';'))
+                .collect();
+            assert!(!ranges.is_empty(), "{family}: no face declares a unicode-range");
+            for (ch, cp) in [('İ', 0x130), ('ı', 0x131), ('Ğ', 0x11E), ('ğ', 0x11F), ('Ş', 0x15E), ('ş', 0x15F), ('ç', 0xE7), ('ü', 0xFC)] {
+                assert!(ranges.iter().any(|r| covers(r, cp)), "{family}: no face covers {ch} (U+{cp:04X})");
+            }
+        }
+    }
+
+    #[test]
     fn player_data_carries_language_speakers_and_cast() {
         let p = Project::parse(r#"{"schemaVersion":2,"id":"p","name":"P","tracks":[],
             "settings":{"cast":{"host":{"style":"flat"}}},
