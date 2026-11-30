@@ -31,7 +31,19 @@ const RENDERED_IDS = [
    the frame in portrait and landscape, at any size. The editor, the player
    and the render all ask this, so what the editor shows is what renders. */
 function swOverlayScale(w, h, baseW, baseH) {
-  return { sx: Math.min(w / baseW, h / baseH), sy: h / baseH };
+  return { sx: Math.min(w / baseW, h / baseH), sy: h / baseH, wx: w / baseW };
+}
+
+/* Sets a stage's overlay scales for its size; the player, the editor and
+   the render page all size their stage through this one function. --wx
+   (the width scale) sizes caption type, which is pixels in the 1080-wide
+   drawing space like every other component. */
+function swSetStageScale(el, w, h, baseW, baseH) {
+  const s = swOverlayScale(w, h, baseW, baseH);
+  el.style.setProperty('--sx', s.sx.toFixed(4));
+  el.style.setProperty('--sy', s.sy.toFixed(4));
+  el.style.setProperty('--wx', s.wx.toFixed(4));
+  return s;
 }
 
 /* Scene components drawn by the character modules (02e-conversation.js). */

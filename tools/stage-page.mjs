@@ -105,9 +105,7 @@ export async function openStage({ htmlPath, port, profileDir, onChild }) {
       ['max-width', 'none'], ['max-height', 'none'], ['transform', 'none'], ['border-radius', '0'], ['box-shadow', 'none'], ['z-index', '2147483647']])
       box.style.setProperty(k, v, 'important');
     /* the player's own overlay scale, for the frame's size */
-    const scale = swOverlayScale(W, H, 340, 604);
-    box.style.setProperty('--sx', scale.sx.toFixed(4));
-    box.style.setProperty('--sy', scale.sy.toFixed(4));
+    swSetStageScale(box, W, H, 340, 604);
     ['play-overlay', 'hint', 'bar', 'hdr'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.style.display = 'none';

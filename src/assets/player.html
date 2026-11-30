@@ -273,10 +273,7 @@ function fit() {
   if (w > maxW) { w = maxW; h = w / aspect; }
   stageBox.style.width = Math.round(w) + 'px';
   stageBox.style.height = Math.round(h) + 'px';
-  const scale = swOverlayScale(w, h, 340, 604);
-  stageBox.style.setProperty('--sx', scale.sx.toFixed(4));
-  stageBox.style.setProperty('--wx', (w / 340).toFixed(4));
-  stageBox.style.setProperty('--sy', scale.sy.toFixed(4));
+  swSetStageScale(stageBox, w, h, 340, 604);
   $('#bar').style.width = Math.round(Math.max(w, 320)) + 'px';
   $('#hint').style.width = Math.round(Math.max(w, 320)) + 'px';
   resizeCanvas();

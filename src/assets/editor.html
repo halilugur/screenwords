@@ -1381,10 +1381,7 @@ function fitStage() {
   if (frameH > availH) { frameH = availH; frameW = frameH * stageAspect; }
   stageBox.style.width = Math.round(frameW) + 'px';
   stageBox.style.height = Math.round(frameH) + 'px';
-  const scale = swOverlayScale(frameW, frameH, 280, 498);
-  stageBox.style.setProperty('--sx', scale.sx.toFixed(4));
-  stageBox.style.setProperty('--sy', scale.sy.toFixed(4));
-  stageBox.style.setProperty('--wx', (frameW / 280).toFixed(4));
+  swSetStageScale(stageBox, frameW, frameH, 280, 498);
   resizeStageCanvas();
 }
 

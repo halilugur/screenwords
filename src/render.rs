@@ -639,11 +639,15 @@ mod tests {
     #[test]
     fn captions_are_scaled_one_way_in_the_editor_the_player_and_the_render() {
         // A landscape film's captions came out twice as large in the editor
-        // as in the video: each place had its own formula. Now all ask one.
+        // as in the video: each place had its own formula. Now all set their
+        // stage through one function — including the width scale (--wx) that
+        // sizes caption type: the render page once set no width scale and its
+        // captions fell back to 1x.
         assert_eq!(COMPONENTS.matches("function swOverlayScale(").count(), 1);
+        assert!(COMPONENTS.contains("el.style.setProperty('--wx', s.wx.toFixed(4))"), "the stage scale sets no width scale");
         for (text, name) in [(include_str!("assets/player.html"), "player"), (include_str!("assets/editor.html"), "editor"), (include_str!("../tools/stage-page.mjs"), "render")] {
-            assert!(text.contains("swOverlayScale("), "the {name} does not use the shared overlay scale");
-            assert!(!text.contains("setProperty('--sx', Math"), "the {name} still computes its own overlay scale");
+            assert!(text.contains("swSetStageScale("), "the {name} does not set its stage through the shared scale");
+            assert!(!text.contains("setProperty('--sx'"), "the {name} still sets its own overlay scale");
         }
     }
 
@@ -667,8 +671,7 @@ mod tests {
         assert!(player.contains("sp.position.y * 100"), "the captions strip ignores position");
         // In a landscape frame the caption type follows the width like every
         // other size (it followed the shorter side: 0.56x, unreadable).
-        for (page, name, base) in [(player, "player", "w / 340"), (editor, "editor", "frameW / 280")] {
-            assert!(page.contains(&format!("setProperty('--wx', ({base})")), "the {name} sets no width scale");
+        for (page, name) in [(player, "player"), (editor, "editor")] {
             assert!(page.contains("var(--kin-size") && page.contains("* var(--wx))"), "the {name} sizes captions by the shorter side");
         }
         assert!(player.contains("var(--sb-size, 15.2px)"), "the captions strip ignores size");
