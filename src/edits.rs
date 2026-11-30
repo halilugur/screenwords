@@ -537,6 +537,10 @@ fn add_component(
     if let Some(mask) = args.get("mask") {
         component.set("mask", mask.clone());
     }
+    if let Some(formats) = args.get("formats") {
+        check_formats(formats)?;
+        component.set("formats", formats.clone());
+    }
     // Faces only exist in footage: with video clips on the timeline, say
     // that nothing here looked at them. What the frame really looks like
     // (overflow, overlaps) is preview_frames' job.
@@ -570,6 +574,94 @@ fn add_component(
         .expect("track components")
         .push(component);
     Ok(id)
+}
+
+/// Merge patch (RFC 7386, one level): a null removes the key, any other
+/// value replaces it.
+fn merge_patch(target: &mut Value, patch: &Value) {
+    let (Some(existing), Some(patch)) = (target.as_object_mut(), patch.as_object()) else {
+        return;
+    };
+    for (k, v) in patch {
+        if v.is_null() {
+            existing.retain(|(ek, _)| ek != k);
+        } else if let Some((_, ev)) = existing.iter_mut().find(|(ek, _)| ek == k) {
+            *ev = v.clone();
+        } else {
+            existing.push((k.clone(), v.clone()));
+        }
+    }
+}
+
+/// The frame shapes a film can be rendered in, with their size.
+pub const FORMATS: [(&str, i64, i64); 4] = [("9:16", 1080, 1920), ("16:9", 1920, 1080), ("1:1", 1080, 1080), ("4:5", 1080, 1350)];
+
+/// A component's `formats`: {"16:9": {params?, position?, hidden?}, ...};
+/// a null entry removes that format's override.
+fn check_formats(formats: &Value) -> Result<(), EditError> {
+    let bad = |path: String, message: &str| EditError::Validation { path, message: message.into() };
+    let entries = formats.as_object().ok_or_else(|| bad("formats".into(), "expected {\"16:9\": {params?, position?, hidden?}}"))?;
+    for (fmt, o) in entries {
+        if !FORMATS.iter().any(|(f, _, _)| f == fmt) {
+            return Err(bad(format!("formats.{fmt}"), "a format is 9:16, 16:9, 1:1 or 4:5"));
+        }
+        if o.is_null() {
+            continue;
+        }
+        let fields = o.as_object().ok_or_else(|| bad(format!("formats.{fmt}"), "expected {params?, position?, hidden?}"))?;
+        for (k, v) in fields {
+            let ok = match k.as_str() {
+                "params" => v.as_object().is_some(),
+                "position" => v.get("x").and_then(Value::as_f64).is_some() && v.get("y").and_then(Value::as_f64).is_some(),
+                "hidden" => v.as_bool().is_some(),
+                _ => false,
+            };
+            if !ok {
+                return Err(bad(format!("formats.{fmt}.{k}"), "params is a merge patch object, position {x, y}, hidden true | false"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The project as it renders in another frame shape: the frame resized and
+/// every component's override for that format applied (params merged,
+/// position replaced, hidden ones switched off). The name gets the format,
+/// so its MP4 lands beside the main one.
+pub fn project_for_format(project: &Project, format: &str) -> Result<Project, String> {
+    let (_, width, height) = FORMATS.iter().find(|(f, _, _)| *f == format).ok_or_else(|| format!("unknown format '{format}': 9:16, 16:9, 1:1 or 4:5"))?;
+    let mut root = project.root.clone();
+    if let Some(settings) = root.get_mut("settings") {
+        let mut size = Value::obj();
+        size.set("height", Value::Int(*height));
+        size.set("width", Value::Int(*width));
+        settings.set("resolution", size);
+    }
+    let name = format!("{} {}", project.name(), format.replace(':', "x"));
+    root.set("name", Value::str(&name));
+    for track in tracks_mut(&mut root).iter_mut() {
+        let Some(components) = track.get_mut("components").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for c in components.iter_mut() {
+            let Some(o) = c.get("formats").and_then(|f| f.get(format)).cloned() else {
+                continue;
+            };
+            if let Some(patch) = o.get("params") {
+                merge_patch(c.get_mut("params").expect("component params"), patch);
+            }
+            if let Some(pos) = o.get("position") {
+                c.set("position", pos.clone());
+                if let Some(params) = c.get_mut("params") {
+                    params.set("position", pos.clone());
+                }
+            }
+            if o.get("hidden").and_then(Value::as_bool) == Some(true) {
+                c.set("isEnabled", Value::Bool(false));
+            }
+        }
+    }
+    Project::parse(&root.to_string()).map(|p| p.with_revision(project.revision)).map_err(|e| e.to_string())
 }
 
 /// Components that play footage (import_video frames).
@@ -652,28 +744,14 @@ fn update_component(root: &mut Value, fx: &mut SideEffects, args: &Value, create
         if !unread.is_empty() {
             fx.warnings.push(crate::catalog::unread_params_warning(&component_id, &unread));
         }
-        // Merge patch: a null resets the key, everything else replaces it.
-        let existing = component
-            .get_mut("params")
-            .and_then(Value::as_object_mut)
-            .expect("component params");
-        for (k, v) in params.as_object().unwrap() {
-            if v.is_null() {
-                existing.retain(|(ek, _)| ek != k);
-                continue;
-            }
-            let mut replaced = false;
-            for (ek, ev) in existing.iter_mut() {
-                if ek == k {
-                    *ev = v.clone();
-                    replaced = true;
-                    break;
-                }
-            }
-            if !replaced {
-                existing.push((k.clone(), v.clone()));
-            }
+        merge_patch(component.get_mut("params").expect("component params"), params);
+    }
+    if let Some(formats) = args.get("formats") {
+        check_formats(formats)?;
+        if component.get("formats").is_none() {
+            component.set("formats", Value::obj());
         }
+        merge_patch(component.get_mut("formats").expect("formats"), formats);
     }
     if let Some(replace) = args.get("replaceParams") {
         component.set("params", replace.clone());
@@ -2925,6 +3003,35 @@ mod tests {
             .collect();
         let err = d.apply_edits(None, None, &ops).unwrap_err();
         assert!(matches!(err, EditError::Limit { .. }));
+    }
+
+    #[test]
+    fn a_format_override_reshapes_the_film_without_touching_the_main_one() {
+        let mut d = Document::new(crate::server::blank_project("Gun 1", true));
+        let edits = [
+            EditOp::new("add_component", Value::parse(r#"{"componentId":"titleCard","start":0,"duration":2,"ref":"t","params":{"text":"Tahmin","size":120},
+                "formats":{"16:9":{"params":{"size":80},"position":{"x":0.3,"y":0.5}}}}"#).unwrap()),
+            EditOp::new("add_component", Value::parse(r#"{"componentId":"titleCard","start":0,"duration":2,"params":{"text":"Yalnız dikeyde"},
+                "formats":{"16:9":{"hidden":true}}}"#).unwrap()),
+        ];
+        d.apply_edits(None, None, &edits).unwrap();
+        let wide = project_for_format(d.project(), "16:9").unwrap();
+        assert_eq!((wide.settings().width(), wide.settings().height()), (1920, 1080));
+        assert_eq!(wide.name(), "Gun 1 16x9");
+        let cs: Vec<Value> = wide.tracks().iter().flat_map(|t| t.components().to_vec()).collect();
+        let title = cs.iter().find(|c| c.get("params").and_then(|p| p.get("text")).and_then(Value::as_str) == Some("Tahmin")).unwrap();
+        assert_eq!(title.get("params").and_then(|p| p.get("size")).and_then(Value::as_i64), Some(80));
+        assert_eq!(title.get("params").and_then(|p| p.get("text")).and_then(Value::as_str), Some("Tahmin"), "unpatched params stay");
+        assert_eq!(title.get("position").and_then(|p| p.get("x")).and_then(Value::as_f64), Some(0.3));
+        let only = cs.iter().find(|c| c.get("params").and_then(|p| p.get("text")).and_then(Value::as_str) == Some("Yalnız dikeyde")).unwrap();
+        assert_eq!(only.get("isEnabled").and_then(Value::as_bool), Some(false));
+        // the main film is untouched
+        let main: Vec<Value> = d.project().tracks().iter().flat_map(|t| t.components().to_vec()).collect();
+        assert!(main.iter().all(|c| c.get("isEnabled").and_then(Value::as_bool) == Some(true)));
+        assert_eq!(d.project().settings().width(), 1080);
+        assert!(project_for_format(d.project(), "3:2").is_err());
+        let bad = EditOp::new("add_component", Value::parse(r#"{"componentId":"titleCard","start":0,"duration":1,"formats":{"21:9":{}}}"#).unwrap());
+        assert!(d.apply_edits(None, None, &[bad]).is_err());
     }
 
     #[test]

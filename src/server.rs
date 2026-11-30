@@ -98,6 +98,15 @@ impl McpServer {
     }
 }
 
+/// The project as `args.format` asks for it (its 16:9 or other version), or
+/// as it is.
+fn in_format(project: &Project, args: &Value) -> Result<Project, EditError> {
+    match args.get("format").and_then(Value::as_str) {
+        Some(f) => crate::edits::project_for_format(project, f).map_err(|m| bad("format", m)),
+        None => Ok(project.clone()),
+    }
+}
+
 /// open_project: switches the editor and this server to another bundle
 /// (created blank with create: true), or, without a path, lists the
 /// bundles next to the open one.
@@ -167,17 +176,17 @@ fn tool_properties(name: &str) -> &'static str {
         "list_components" => r#"{"componentId": {"type": "string", "description": "one id: what it draws and every param its renderer reads, with defaults"}, "category": {"type": "string", "description": "only this category: title | caption | graphic | background | transform | effect | transition | lottie | scene | showpiece"}}"#,
         "export_subtitles" => r#"{"format": {"type": "string", "enum": ["srt", "vtt"]}, "maxChars": {"type": "number"}}"#,
         "get_history" => r#"{"limit": {"type": "number"}}"#,
-        "apply_edits" => r#"{"edits": {"type": "array", "description": "in order, all or nothing", "items": {"type": "object", "properties": {"tool": {"type": "string", "description": "add_component | update_component | remove_component | add_music | add_sound | update_audio | remove_audio | set_project_settings | set_theme | add_chapter | cut_range | ..."}, "arguments": {"type": "object", "description": "add_component: {componentId, start, end | duration, params, zIndex?, keyframes?, ref?}; start / end are {seconds} or {wordId, edge?, offset?}. update_component: {instanceId, params (merge patch), start?, end?}. remove_component: {instanceId}. add_music: {mood: calm | wonder | drive, gainDB?, start?, duration?} (to the end of the film, ducked under speech). add_sound: {kind: whoosh | impact | pop | rise | tick | shimmer, start: {seconds} | {wordId}, gainDB?}. update_audio / remove_audio: {eventId, ...}."}}, "required": ["tool", "arguments"]}}, "label": {"type": "string", "description": "the undo step's name"}, "ifRevision": {"type": "number"}}"#,
+        "apply_edits" => r#"{"edits": {"type": "array", "description": "in order, all or nothing", "items": {"type": "object", "properties": {"tool": {"type": "string", "description": "add_component | update_component | remove_component | add_music | add_sound | update_audio | remove_audio | set_project_settings | set_theme | add_chapter | cut_range | ..."}, "arguments": {"type": "object", "description": "add_component: {componentId, start, end | duration, params, zIndex?, keyframes?, formats?, ref?}; start / end are {seconds} or {wordId, edge?, offset?}. update_component: {instanceId, params (merge patch), formats? (merge patch per format), start?, end?}. remove_component: {instanceId}. add_music: {mood: calm | wonder | drive, gainDB?, start?, duration?} (to the end of the film, ducked under speech). add_sound: {kind: whoosh | impact | pop | rise | tick | shimmer, start: {seconds} | {wordId}, gainDB?}. update_audio / remove_audio: {eventId, ...}."}}, "required": ["tool", "arguments"]}}, "label": {"type": "string", "description": "the undo step's name"}, "ifRevision": {"type": "number"}}"#,
         "author_transcript" => r#"{"text": {"type": "string", "description": "the narration"}, "turns": {"type": "array", "description": "a conversation instead of text", "items": {"type": "object", "properties": {"speaker": {"type": "string"}, "text": {"type": "string"}, "gap": {"type": "number"}}}}, "language": {"type": "string", "description": "e.g. tr, en"}}"#,
         "set_theme" => r#"{"preset": {"type": "string", "enum": ["midnight", "editorial", "meadow", "noir", "candy", "sunset", "glacier"]}, "paper": {"type": "string"}, "ink": {"type": "string"}, "accent": {"type": "string"}, "accent2": {"type": "string"}, "accentInk": {"type": "string"}, "look": {"description": "the film's finish over every frame: a preset (film | golden | monochrome | silent | storybook | paper | ink | vhs | glossy | scope), none, or an object merged onto the current look (preset? as its base; null removes a key): tone {lift, knee, contrast, split}, grade {exposure, contrast, saturation, warmth}, bloom {threshold, intensity, radius, halation}, lens {chromatic, distortion, vignette}, grain {amount, size, hold, chroma}, texture {kind: paper | scanlines | halftone, amount}, shutter {angle, samples}, weave, hold, matte", "anyOf": [{"type": "string"}, {"type": "object"}]}}"#,
         "synthesize_speech" => r#"{"lang": {"type": "string", "description": "e.g. tr, en"}, "text": {"type": "string", "description": "instead of the transcript"}, "voice": {"type": "string"}, "voices": {"type": "object", "description": "{speakerId: voice}"}, "seed": {"type": "number"}, "rate": {"type": "number", "description": "0.6 (slow) to 1.5 (brisk); 1 = calm narration"}, "bed": {"type": "string", "enum": ["calm", "wonder", "drive"], "description": "music under the speech"}}"#,
         "find_background" => r#"{"query": {"type": "string"}, "url": {"type": "string"}, "file": {"type": "string"}, "provider": {"type": "string", "enum": ["unsplash", "pexels"]}, "motion": {"type": "string"}, "atmosphere": {"type": "string"}, "grade": {"type": "string"}, "start": {"type": "number"}, "duration": {"type": "number"}}"#,
-        "preview_frames" => r#"{"times": {"type": "array", "items": {"type": "number"}, "description": "seconds on the timeline; omit to look once inside every distinct stretch of the film (at most 12)"}, "scale": {"type": "number", "description": "0.1-1 of the frame size; chosen to fit the sheet when omitted"}}"#,
+        "preview_frames" => r#"{"times": {"type": "array", "items": {"type": "number"}, "description": "seconds on the timeline; omit to look once inside every distinct stretch of the film (at most 12)"}, "scale": {"type": "number", "description": "0.1-1 of the frame size; chosen to fit the sheet when omitted"}, "format": {"type": "string", "enum": ["9:16", "16:9", "1:1", "4:5"], "description": "look at the film in another frame shape (its formats overrides applied)"}}"#,
         "import_image" => r#"{"page": {"type": "string", "description": "an http(s) page to screenshot"}, "url": {"type": "string", "description": "an image URL"}, "file": {"type": "string", "description": "a local image path"}, "name": {"type": "string", "description": "the file name to keep it under"}, "width": {"type": "number", "description": "page: viewport width, CSS px (default 1280)"}, "height": {"type": "number", "description": "page: viewport height (default 800)"}, "scale": {"type": "number", "description": "page: device pixels per CSS px, 1-3 (default 2)"}, "wait": {"type": "number", "description": "page: ms to wait after load (default 1200)"}, "full": {"type": "boolean", "description": "page: the whole page, not the first screen"}}"#,
         "undo" => r#"{"expectLabel": {"type": "string"}}"#,
         "import_audio" => r#"{"file": {"type": "string", "description": "a local audio file (wav, m4a, mp3, flac, aiff…)"}, "role": {"type": "string", "enum": ["voice", "music", "sfx"], "description": "default voice"}, "start": {"type": "number", "description": "seconds on the timeline (default 0)"}, "gainDB": {"type": "number"}, "name": {"type": "string"}, "align": {"type": "boolean", "description": "voice: time the transcript's words to it (default true)"}, "language": {"type": "string"}, "model": {"type": "string", "description": "Whisper model for align (default base)"}}"#,
         "import_video" => r#"{"file": {"type": "string", "description": "a local video file (mp4, mov, webm…)"}, "name": {"type": "string"}, "fps": {"type": "number", "description": "frames kept per second (default 24)"}, "width": {"type": "number", "description": "frame width in px (default 1080)"}, "start": {"type": "number", "description": "seconds into the file (default 0)"}, "duration": {"type": "number", "description": "seconds to keep (default: to the end, at most 20)"}}"#,
-        "render_video" => r#"{"wait": {"type": "boolean", "description": "block until the MP4 is written instead of returning a task"}}"#,
+        "render_video" => r#"{"wait": {"type": "boolean", "description": "block until the MP4 is written instead of returning a task"}, "format": {"type": "string", "enum": ["9:16", "16:9", "1:1", "4:5"], "description": "render the film in another frame shape: each component's formats override applies; the MP4 is <name>-16x9.mp4 etc."}}"#,
         "open_project" => r#"{"path": {"type": "string", "description": "a bundle folder, absolute or next to the open project"}, "create": {"type": "boolean", "description": "make a blank project there when there is none"}, "format": {"type": "string", "enum": ["9:16", "16:9"], "description": "for create (default 9:16)"}}"#,
         "get_task" => r#"{"taskId": {"type": "string"}, "waitSeconds": {"type": "number", "description": "wait up to this long (≤ 60) for it to finish"}}"#,
         "align_transcript" => r#"{"assetId": {"type": "string", "description": "default: the audio on the Voice track"}, "language": {"type": "string", "description": "default: the transcript's language"}, "model": {"type": "string", "description": "Whisper model: tiny | base | small | medium | large-v3 (default base)"}, "words": {"type": "array", "description": "heard words [{text, start, end}] (seconds on the timeline) from another recognizer, instead of running Whisper", "items": {"type": "object"}}}"#,
@@ -598,7 +607,7 @@ pub(crate) fn call_tool(server: &McpServer, doc: &mut Document, name: &str, args
                     message: "exporting needs an on-disk project (screenwords app or screenwords mcp <bundle>)".into(),
                 });
             };
-            let project = doc.project().clone();
+            let project = in_format(doc.project(), args)?;
             if name == "export_html" {
                 return crate::ui::export_player(&project, &base).map_err(|message| EditError::Validation { path: "project".into(), message });
             }
@@ -632,7 +641,7 @@ pub(crate) fn call_tool(server: &McpServer, doc: &mut Document, name: &str, args
                 });
             };
             let out = if name == "preview_frames" {
-                crate::preview::preview_frames(doc.project(), &base, args)
+                crate::preview::preview_frames(&in_format(doc.project(), args)?, &base, args)
             } else {
                 crate::preview::import_image(&base, args, &|url| fb_fetch(url, &[]).map_err(|e| e.message()))
             };
