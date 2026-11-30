@@ -528,6 +528,14 @@ pub fn beat(samples: &[f32], rate: u32, near: Option<f64>) -> Option<Beat> {
 
 /// 16-bit PCM WAV bytes as mono samples and their rate.
 pub fn decode_wav(bytes: &[u8]) -> Option<(Vec<f32>, u32)> {
+    let (channels, rate) = decode_wav_channels(bytes)?;
+    let count = channels.len() as f32;
+    Some(((0..channels[0].len()).map(|i| channels.iter().map(|c| c[i]).sum::<f32>() / count).collect(), rate))
+}
+
+/// 16-bit PCM WAV bytes as one channel, or left and right (a file with
+/// more keeps its first two; two that are the same sound come back as one).
+pub fn decode_wav_channels(bytes: &[u8]) -> Option<(Vec<Vec<f32>>, u32)> {
     if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return None;
     }
@@ -548,13 +556,17 @@ pub fn decode_wav(bytes: &[u8]) -> Option<(Vec<f32>, u32)> {
                 rate = le32(body + 4);
             }
             b"data" if channels > 0 && rate > 0 => {
-                let samples = bytes[body..end]
-                    .chunks_exact(2 * channels)
-                    .map(|frame| {
-                        frame.chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]]) as f32 / 32768.0).sum::<f32>() / channels as f32
-                    })
-                    .collect();
-                return Some((samples, rate));
+                let channel = |n: usize| -> Vec<f32> {
+                    bytes[body..end].chunks_exact(2 * channels).map(|frame| i16::from_le_bytes([frame[2 * n], frame[2 * n + 1]]) as f32 / 32768.0).collect()
+                };
+                let mut out = vec![channel(0)];
+                if channels > 1 {
+                    let right = channel(1);
+                    if right != out[0] {
+                        out.push(right);
+                    }
+                }
+                return Some((out, rate));
             }
             _ => {}
         }
@@ -648,9 +660,10 @@ pub fn narration(p: &Project, base: Option<&Path>) -> Option<Sound> {
         })
 }
 
-/// One music or effect event, ready to lay on the track.
+/// One music or effect event, ready to lay on the track: one channel, or
+/// left and right.
 struct Layer {
-    samples: Vec<f32>,
+    channels: Vec<Vec<f32>>,
     start: usize,
     gain: f32,
     fade_in: usize,
@@ -697,30 +710,38 @@ pub fn film_sound(p: &Project, base: Option<&Path>, duration: f64) -> FilmSound 
         let to_end = event.get("toEnd").and_then(Value::as_bool).unwrap_or(false);
         let length = if to_end { (total as f64 / RATE as f64 - start).max(0.0) } else { seconds(event.get("duration")) };
         let seed = asset.get("source").and_then(|s| s.get("synth")).and_then(|s| s.get("seed")).and_then(Value::as_i64).unwrap_or(0) as u32;
-        let samples = match recipe(asset) {
-            Some(("music", mood)) => music(mood, length as f32, seed),
-            Some((_, kind)) => sound(kind, seed),
-            None => recorded(asset, base).and_then(|s| decode_wav(&s.bytes)).map(|(samples, rate)| {
-                let mut clip = to_mix_rate(samples, rate);
-                if event.get("loop").and_then(Value::as_bool).unwrap_or(false) && !clip.is_empty() {
-                    let once = clip.clone();
-                    while clip.len() < (length * RATE as f64) as usize {
-                        clip.extend_from_slice(&once);
-                    }
-                }
-                clip
+        let looped = event.get("loop").and_then(Value::as_bool).unwrap_or(false);
+        let channels = match recipe(asset) {
+            Some(("music", mood)) => music(mood, length as f32, seed).map(|m| vec![m]),
+            Some((_, kind)) => sound(kind, seed).map(|s| vec![s]),
+            None => recorded(asset, base).and_then(|s| decode_wav_channels(&s.bytes)).map(|(channels, rate)| {
+                channels
+                    .into_iter()
+                    .map(|samples| {
+                        let mut clip = to_mix_rate(samples, rate);
+                        if looped && !clip.is_empty() {
+                            let once = clip.clone();
+                            while clip.len() < (length * RATE as f64) as usize {
+                                clip.extend_from_slice(&once);
+                            }
+                        }
+                        clip
+                    })
+                    .collect()
             }),
         };
-        let Some(mut samples) = samples else {
+        let Some(mut channels) = channels else {
             notes.push(format!("{id}: only generated sound and 16-bit WAV files can be mixed, so it was left out"));
             continue;
         };
         if length > 0.0 {
-            samples.truncate((length * RATE as f64) as usize);
+            for channel in channels.iter_mut() {
+                channel.truncate((length * RATE as f64) as usize);
+            }
         }
         let is_music = event.get("role").and_then(Value::as_str) == Some("music");
         layers.push(Layer {
-            samples,
+            channels,
             start: (start * RATE as f64) as usize,
             gain: 10f32.powf(event.get("gainDB").and_then(Value::as_f64).unwrap_or(0.0) as f32 / 20.0),
             fade_in: (seconds(event.get("fadeIn")) * RATE as f64) as usize,
@@ -729,29 +750,36 @@ pub fn film_sound(p: &Project, base: Option<&Path>, duration: f64) -> FilmSound 
         });
     }
     let duck = duck_under(&voice_pcm, total, RATE);
-    let mut mix = voice_pcm;
-    mix.resize(total, 0.0);
+    // One bus, or left and right when anything in the film is stereo; the
+    // narration and every mono layer sit in the middle.
+    let mut centre = voice_pcm;
+    centre.resize(total, 0.0);
+    let mut mix = if layers.iter().any(|l| l.channels.len() > 1) { vec![centre.clone(), centre] } else { vec![centre] };
     for layer in &layers {
-        let n = layer.samples.len();
-        for (i, s) in layer.samples.iter().enumerate() {
-            let at = layer.start + i;
-            if at >= total {
-                break;
+        for (side, bus) in mix.iter_mut().enumerate() {
+            let samples = &layer.channels[side.min(layer.channels.len() - 1)];
+            let n = samples.len();
+            for (i, s) in samples.iter().enumerate() {
+                let at = layer.start + i;
+                if at >= total {
+                    break;
+                }
+                let mut g = layer.gain;
+                if layer.fade_in > 0 {
+                    g *= (i as f32 / layer.fade_in as f32).min(1.0);
+                }
+                if layer.fade_out > 0 {
+                    g *= ((n - i) as f32 / layer.fade_out as f32).min(1.0);
+                }
+                bus[at] += s * g * if layer.ducked { duck[at] } else { 1.0 };
             }
-            let mut g = layer.gain;
-            if layer.fade_in > 0 {
-                g *= (i as f32 / layer.fade_in as f32).min(1.0);
-            }
-            if layer.fade_out > 0 {
-                g *= ((n - i) as f32 / layer.fade_out as f32).min(1.0);
-            }
-            mix[at] += s * g * if layer.ducked { duck[at] } else { 1.0 };
         }
     }
-    for s in mix.iter_mut() {
+    for s in mix.iter_mut().flatten() {
         *s = soft_limit(*s);
     }
-    FilmSound { sound: Some(Sound { mime: "audio/wav".into(), bytes: crate::tts::wav::wav_bytes(&mix, RATE) }), notes }
+    let buses: Vec<&[f32]> = mix.iter().map(Vec::as_slice).collect();
+    FilmSound { sound: Some(Sound { mime: "audio/wav".into(), bytes: crate::tts::wav::wav_bytes_of(&buses, RATE) }), notes }
 }
 
 #[cfg(test)]
@@ -770,6 +798,39 @@ mod tests {
                 if t >= from && t < to { 0.3 * (TAU * 180.0 * t).sin() } else { 0.0 }
             })
             .collect()
+    }
+
+    #[test]
+    fn stereo_music_stays_stereo_under_a_narration_in_the_middle() {
+        let seconds = 2usize;
+        let tone = |hz: f32| -> Vec<f32> { (0..seconds * RATE as usize).map(|i| 0.3 * (TAU * hz * i as f32 / RATE as f32).sin()).collect() };
+        let project = |music: &[&[f32]]| {
+            let uri = |bytes: Vec<u8>| format!("data:audio/wav;base64,{}", crate::render::base64_encode(&bytes));
+            let mut p = crate::server::blank_project("Stereo", true);
+            let root = &mut p.root;
+            root.set("assets", Value::parse(&format!(
+                r#"[{{"id":"ast_v","kind":"audio","name":"v","source":{{"dataUri":"{}"}}}},{{"id":"ast_m","kind":"audio","name":"m","source":{{"dataUri":"{}"}}}}]"#,
+                uri(crate::tts::wav::wav_bytes(&talk(seconds as f32, 0.0, 0.0), RATE)),
+                uri(crate::tts::wav::wav_bytes_of(music, RATE))
+            )).unwrap());
+            for track in root.get_mut("tracks").and_then(Value::as_array_mut).unwrap() {
+                let events = match track.get("role").and_then(Value::as_str) {
+                    Some("voice") => r#"[{"id":"aud_v","assetId":"ast_v","role":"voice","start":{"timescale":1000,"value":0},"duration":{"timescale":1000,"value":2000}}]"#,
+                    Some("music") => r#"[{"id":"aud_m","assetId":"ast_m","role":"music","start":{"timescale":1000,"value":0},"duration":{"timescale":1000,"value":2000},"gainDB":0}]"#,
+                    _ => continue,
+                };
+                track.set("audioEvents", Value::parse(events).unwrap());
+            }
+            p
+        };
+        let (left, right) = (tone(220.0), vec![0.0f32; seconds * RATE as usize]);
+        let mixed = film_sound(&project(&[&left, &right]), None, seconds as f64).sound.unwrap();
+        let (channels, _) = decode_wav_channels(&mixed.bytes).unwrap();
+        assert_eq!(channels.len(), 2, "left and right are kept");
+        assert!(rms(&channels[0]) > 0.1 && rms(&channels[1]) < 0.01, "the tone stays on its side: {} {}", rms(&channels[0]), rms(&channels[1]));
+        let mono = film_sound(&project(&[&left]), None, seconds as f64).sound.unwrap();
+        assert_eq!(decode_wav_channels(&mono.bytes).unwrap().0.len(), 1, "a film with nothing stereo in it stays one channel");
+        assert_eq!(decode_wav_channels(&crate::tts::wav::wav_bytes_of(&[&left, &left], RATE)).unwrap().0.len(), 1, "the same sound on both sides is one channel");
     }
 
     #[test]

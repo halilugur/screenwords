@@ -218,7 +218,7 @@ const TOOLS: &[ToolSpec] = &[
     ToolSpec { name: "get_task", description: "A background task (render_video starts one): {taskId, waitSeconds? (≤ 60, wait for it to finish first)} returns status working | completed | failed, progress {done, total, percent}, elapsedSeconds, and result or error once done. Without taskId: every recent task." },
     ToolSpec { name: "preview_frames", description: "LOOK at the film before rendering it: draws moments exactly as render_video would and returns sheet (one PNG with every moment side by side, each under its time — open it), frames [{time, path, detail, components [{id, componentId, box}]}], problems (a component runs off the frame or sits against its edge — unless its params say bleed: true — painted nothing, or threw; read from the pixels each component really painted) overlaps (two placed components covering each other) and sparse (frames that are mostly bare backdrop: detail, the share of the drawn frame with anything on it, below 22 % — add a picture made for the topic or a bigger visual). times? [seconds]; without it, one moment inside every distinct stretch of the film. A few seconds per call: check after every round of edits, fix, look again. elements: true adds, for every HTML scene, the box of each piece it shows in the scene's own 1080-wide pixels (the units its CSS is written in): check an alignment or a gap by comparing numbers instead of reading the picture. name keeps this look's sheet apart from the next one." },
     ToolSpec { name: "import_image", description: "Bring a picture into the project: page (an http(s) URL — a screenshot of the real page, width? x height? CSS px at scale? 2, full? for the whole page), url (an image URL) or file (a local image). Saved under media/ in the project; returns src (e.g. media/home.png) for imageOverlay {src} or, in a code overlay, sw.image(ctx, params.image, x, y, w, h, {radius, fit, focus, zoom})." },
-    ToolSpec { name: "import_audio", description: "Bring a recorded or generated sound into the film: file (any format ffmpeg reads; it is converted to 48 kHz mono WAV and embedded as a data URI), role voice | music | sfx (default voice), start? seconds, gainDB?, name?. A voice becomes the transcript's audio and, unless align is false, its words are timed to it (align_transcript); the film is lengthened to fit. Music takes the place of the music there (replace: false keeps both), runs to the end of the film and fades out (fadeIn 0.3 s, fadeOut 1.8 s unless given), and its beat is measured from the recording so snap_cuts_to_beats and set_scenes can cut on it: bpm (the tempo it was made at, when known) narrows the search, bpm with firstBeat is taken as told. Returns assetId, eventId, durationSeconds, the alignment (voice) or bpm, firstBeat, beatClarity and fullUntilSeconds (music: where it ends or fades for good — it should outlast the voice). A new voice takes the place of the narration already in the film, whose embedded audio leaves the project (replace: false keeps both)." },
+    ToolSpec { name: "import_audio", description: "Bring a recorded or generated sound into the film: file (any format ffmpeg reads; it is converted to 48 kHz WAV, music keeping its stereo, and embedded as a data URI), role voice | music | sfx (default voice), start? seconds, gainDB?, name?. A voice becomes the transcript's audio and, unless align is false, its words are timed to it (align_transcript); the film is lengthened to fit. Music takes the place of the music there (replace: false keeps both), runs to the end of the film and fades out (fadeIn 0.3 s, fadeOut 1.8 s unless given), and its beat is measured from the recording so snap_cuts_to_beats and set_scenes can cut on it: bpm (the tempo it was made at, when known) narrows the search, bpm with firstBeat is taken as told. Returns assetId, eventId, durationSeconds, the alignment (voice) or bpm, firstBeat, beatClarity and fullUntilSeconds (music: where it ends or fades for good — it should outlast the voice). A new voice takes the place of the narration already in the film, whose embedded audio leaves the project (replace: false keeps both)." },
     ToolSpec { name: "import_video", description: "Bring footage into the film (an AI-generated clip, B-roll): file (any format ffmpeg reads), fps? (default 24), width? (default 1080), start? / duration? seconds (at most 20 s are kept). The clip is written as still frames under media/<name>/ and played frame by frame by the videoClip component (deterministic in renders, embedded on export). Returns frames (the src list), fps, durationSeconds, width, height, and the add_component call to place it." },
     ToolSpec { name: "align_transcript", description: "Time the transcript's words to their audio: Whisper (the local `whisper` command, model? default base, language? default the transcript's) hears the voice, and its words — misspelled, split or merged as they may be — are aligned letter by letter onto the words you wrote, so captions and word anchors land on the voice. Or pass words [{text, start, end}] from another recognizer. sayAs {written: reading} gives words the voice was told to say otherwise (ChatGPT read as Çet Ci Pi Ti), so they match as said. Returns coverage (share of letters paired), interpolatedWords and differences [{wordId, at, written, said?, heard, agreement, distance}]: every word heard otherwise than written — the voice misread it or the recognizer misheard it (numbers said as words come back as digits); listen to those, and re-record the lines that are really wrong." },
     ToolSpec { name: "undo", description: "One undo step; expectLabel? refuses unless the step has this label." },
@@ -1699,14 +1699,15 @@ pub(crate) fn temp_path(stem: &str, ext: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("screenwords-{stem}-{}-{stamp}.{ext}", std::process::id()))
 }
 
-/// Any audio file as 16-bit PCM WAV bytes at 48 kHz mono (converted by
-/// ffmpeg unless it already is 16-bit PCM WAV).
 /// Any audio file as mono samples and their rate.
 pub fn audio_samples(path: &std::path::Path) -> Result<(Vec<f32>, u32), String> {
-    crate::audio::decode_wav(&audio_file_as_wav(path)?).ok_or_else(|| format!("{} did not convert to 16-bit PCM WAV", path.display()))
+    crate::audio::decode_wav(&audio_file_as_wav(path, false)?).ok_or_else(|| format!("{} did not convert to 16-bit PCM WAV", path.display()))
 }
 
-fn audio_file_as_wav(path: &std::path::Path) -> Result<Vec<u8>, String> {
+/// Any audio file as 16-bit PCM WAV bytes at 48 kHz (converted by ffmpeg
+/// unless it already is 16-bit PCM WAV): a voice or an effect as one
+/// channel, music with its left and right kept.
+fn audio_file_as_wav(path: &std::path::Path, stereo: bool) -> Result<Vec<u8>, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     if crate::audio::decode_wav(&bytes).is_some() {
         return Ok(bytes);
@@ -1715,7 +1716,7 @@ fn audio_file_as_wav(path: &std::path::Path) -> Result<Vec<u8>, String> {
     let run = std::process::Command::new("ffmpeg")
         .args(["-v", "error", "-y", "-i"])
         .arg(path)
-        .args(["-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le"])
+        .args(["-ac", if stereo { "2" } else { "1" }, "-ar", "48000", "-c:a", "pcm_s16le"])
         .arg(&out)
         .output();
     let output = match run {
@@ -1728,7 +1729,12 @@ fn audio_file_as_wav(path: &std::path::Path) -> Result<Vec<u8>, String> {
     if !output.status.success() {
         return Err(format!("ffmpeg could not read {}: {}", path.display(), String::from_utf8_lossy(&output.stderr).trim()));
     }
-    wav.map_err(|e| format!("ffmpeg wrote nothing: {e}"))
+    let wav = wav.map_err(|e| format!("ffmpeg wrote nothing: {e}"))?;
+    // Music that turns out to be one sound on both sides is kept once.
+    Ok(match crate::audio::decode_wav_channels(&wav) {
+        Some((channels, rate)) if stereo && channels.len() == 1 => crate::tts::wav::wav_bytes(&channels[0], rate),
+        _ => wav,
+    })
 }
 
 fn slug(text: &str) -> String {
@@ -1746,7 +1752,7 @@ fn import_audio(doc: &mut Document, args: &Value) -> Result<Value, EditError> {
     }
     let start = arg_f64(args, "start").unwrap_or(0.0).max(0.0);
     let gain = arg_f64(args, "gainDB").unwrap_or(0.0);
-    let wav = audio_file_as_wav(path).map_err(|m| bad("file", m))?;
+    let wav = audio_file_as_wav(path, role == "music").map_err(|m| bad("file", m))?;
     let (samples, rate) = crate::audio::decode_wav(&wav).ok_or_else(|| bad("file", "the converted audio is not 16-bit PCM WAV"))?;
     let duration = samples.len() as f64 / rate.max(1) as f64;
     if duration < 0.05 {
