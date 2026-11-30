@@ -138,8 +138,8 @@ fn describe(t: &Template) -> Value {
 /// The sections, checked against the template: every beat known, in the
 /// template's order, a beat repeated only where it may be, hook and cta
 /// present.
-fn check_sections<'a>(t: &'a Template, sections: &[Value]) -> Result<Vec<(&'a Beat, String)>, EditError> {
-    let mut out: Vec<(&Beat, String)> = Vec::new();
+fn check_sections<'a>(t: &'a Template, sections: &[Value]) -> Result<Vec<(&'a Beat, String, Option<String>)>, EditError> {
+    let mut out: Vec<(&Beat, String, Option<String>)> = Vec::new();
     let mut at = 0usize;
     for (i, s) in sections.iter().enumerate() {
         let id = s.get("beat").and_then(Value::as_str).ok_or_else(|| bad(&format!("sections[{i}].beat"), "required"))?;
@@ -147,22 +147,24 @@ fn check_sections<'a>(t: &'a Template, sections: &[Value]) -> Result<Vec<(&'a Be
         let pos = t.beats.iter().position(|b| b.id == id).ok_or_else(|| {
             bad(&format!("sections[{i}].beat"), format!("{} has the beats {}", t.id, t.beats.iter().map(|b| b.id).collect::<Vec<_>>().join(", ")))
         })?;
-        let repeat = out.last().map(|(b, _)| b.id == id).unwrap_or(false);
+        let repeat = out.last().map(|(b, _, _)| b.id == id).unwrap_or(false);
         if pos < at || (pos == at && !out.is_empty() && !(repeat && t.beats[pos].repeats)) {
             return Err(bad(&format!("sections[{i}].beat"), format!("'{id}' is out of order: the beats run {}", t.beats.iter().map(|b| b.id).collect::<Vec<_>>().join(" → "))));
         }
         at = pos;
-        out.push((&t.beats[pos], text.split_whitespace().collect::<Vec<_>>().join(" ")));
+        let title = s.get("title").and_then(Value::as_str).map(str::trim).filter(|x| !x.is_empty()).map(str::to_string);
+        out.push((&t.beats[pos], text.split_whitespace().collect::<Vec<_>>().join(" "), title));
     }
     for must in ["hook", "cta"] {
-        if !out.iter().any(|(b, _)| b.id == must) {
+        if !out.iter().any(|(b, _, _)| b.id == must) {
             return Err(bad("sections", format!("a {} needs a {must} section", t.id)));
         }
     }
     Ok(out)
 }
 
-/// `start_from_template {template, sections: [{beat, text}], language?}`;
+/// `start_from_template {template, sections: [{beat, text, title?}], language?}`
+/// (title names the beat's chapter, e.g. a deep-dive chapter's question);
 /// without a template, the templates themselves.
 pub fn start(doc: &mut Document, args: &Value) -> Result<Value, EditError> {
     let Some(id) = args.get("template").and_then(Value::as_str) else {
@@ -183,7 +185,7 @@ pub fn start(doc: &mut Document, args: &Value) -> Result<Value, EditError> {
     // word, so each section's first and last word are known before writing.
     let mut ranges: Vec<(usize, usize)> = Vec::new();
     let mut next = 1usize;
-    for (_, text) in &sections {
+    for (_, text, _) in &sections {
         let n = text.split_whitespace().count();
         ranges.push((next, next + n - 1));
         next += n;
@@ -192,18 +194,21 @@ pub fn start(doc: &mut Document, args: &Value) -> Result<Value, EditError> {
         EditOp::new("set_project_settings", Value::parse(&format!(r#"{{"width":{width},"height":{height}}}"#)).unwrap()),
         EditOp::new("author_transcript", {
             let mut a = Value::obj();
-            a.set("text", Value::str(&sections.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>().join("\n")));
+            a.set("text", Value::str(&sections.iter().map(|(_, s, _)| s.as_str()).collect::<Vec<_>>().join("\n")));
             a.set("language", Value::str(language));
             a.set("replace", Value::Bool(true));
             a
         }),
     ];
     let mut count = std::collections::HashMap::new();
-    for ((beat, _), (first, _)) in sections.iter().zip(&ranges) {
+    for ((beat, _, named), (first, _)) in sections.iter().zip(&ranges) {
         let n = count.entry(beat.id).or_insert(0);
         *n += 1;
-        let title = if beat.repeats { format!("{} {}", beat.id, n) } else { beat.id.to_string() };
-        ops.push(EditOp::new("add_chapter", Value::parse(&format!(r#"{{"title":"{title}","time":{{"wordId":"w{first}"}}}}"#)).unwrap()));
+        let title = named.clone().unwrap_or_else(|| if beat.repeats { format!("{} {}", beat.id, n) } else { beat.id.to_string() });
+        let mut chapter = Value::obj();
+        chapter.set("title", Value::str(&title));
+        chapter.set("time", Value::parse(&format!(r#"{{"wordId":"w{first}"}}"#)).unwrap());
+        ops.push(EditOp::new("add_chapter", chapter));
     }
     ops.push(EditOp::new(
         "add_component",
@@ -223,9 +228,12 @@ pub fn start(doc: &mut Document, args: &Value) -> Result<Value, EditError> {
     let storyboard: Vec<Value> = sections
         .iter()
         .zip(&ranges)
-        .map(|((beat, text), (first, last))| {
+        .map(|((beat, text, title), (first, last))| {
             let mut v = Value::obj();
             v.set("beat", Value::str(beat.id));
+            if let Some(title) = title {
+                v.set("title", Value::str(title));
+            }
             v.set("firstWord", Value::str(&format!("w{first}")));
             v.set("lastWord", Value::str(&format!("w{last}")));
             v.set("start", Value::from_f64((at(*first).0 * 100.0).round() / 100.0));
@@ -265,7 +273,7 @@ mod tests {
         let r = start(&mut doc, &sections(r#"[
             {"beat":"hook","text":"Telefonun seni dinliyor mu?"},
             {"beat":"setup","text":"Üç ayar var."},
-            {"beat":"mechanism","text":"Birincisi mikrofon izni."},
+            {"beat":"mechanism","text":"Birincisi mikrofon izni.","title":"Mikrofon"},
             {"beat":"mechanism","text":"İkincisi konum geçmişi."},
             {"beat":"cta","text":"Yarın görüşürüz."}]"#)).unwrap();
         let board = r.get("storyboard").and_then(Value::as_array).unwrap();
@@ -280,7 +288,7 @@ mod tests {
         let chapters = crate::reads::list_chapters(p);
         let titles: Vec<String> = chapters.get("chapters").and_then(Value::as_array).unwrap().iter()
             .map(|c| c.get("title").and_then(Value::as_str).unwrap().to_string()).collect();
-        assert_eq!(titles, ["hook", "setup", "mechanism 1", "mechanism 2", "cta"]);
+        assert_eq!(titles, ["hook", "setup", "Mikrofon", "mechanism 2", "cta"]);
         assert!(p.tracks().iter().flat_map(|t| t.components().to_vec()).any(|c| c.get("componentId").and_then(Value::as_str) == Some("kineticWords")));
         assert!(p.tracks().iter().any(|t| t.role() == Some("music") && !t.audio_events().is_empty()));
         assert!(start(&mut doc, &sections(r#"[{"beat":"hook","text":"x"},{"beat":"cta","text":"y"}]"#)).is_err(), "only on a fresh project");
