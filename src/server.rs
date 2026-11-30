@@ -1767,9 +1767,13 @@ fn import_audio(doc: &mut Document, args: &Value) -> Result<Value, EditError> {
     let end = start + duration;
     let current = root.get("settings").and_then(|s| s.get("targetDuration")).and_then(crate::rational::RationalTime::from_json).map(|r| r.seconds()).unwrap_or(0.0);
     // The narration is the length of a narrated video: an authored script's
-    // estimate (often far too long or short) gives way to the real voice.
-    // Music and effects only lengthen it.
-    let target = if role == "voice" { voice_end(&root).unwrap_or(end) + VOICE_TAIL_S } else { current.max(end) };
+    // estimate (often far too long or short) gives way to the real voice, and
+    // music or effects that run on past it are cut (the music fades out).
+    // Without a voice, they may lengthen the film.
+    let target = match voice_end(&root) {
+        Some(voice) => voice + VOICE_TAIL_S,
+        None => current.max(end),
+    };
     if let Some(settings) = root.get_mut("settings") {
         settings.set("targetDuration", crate::rational::RationalTime::from_seconds(target, 1000).to_json());
     }
@@ -2278,9 +2282,9 @@ mod tests {
         call_tool(&server, &mut doc, "import_audio", &a).unwrap();
         let td = |doc: &Document| doc.project().settings().target_duration().unwrap().seconds();
         assert!((td(&doc) - 3.5).abs() < 0.01, "voice 3 s + tail: {}", td(&doc));
-        // Music longer than the voice does not stretch the video further
-        // than the music; a shorter one leaves it alone.
-        let music: Vec<f32> = (0..24_000).map(|i| (i as f32 * 0.01).sin() * 0.1).collect();
+        // Music, shorter or longer than the voice, leaves the length alone:
+        // a 58 s track under a 52 s narration once made a 58 s film.
+        let music: Vec<f32> = (0..24_000 * 6).map(|i| (i as f32 * 0.01).sin() * 0.1).collect();
         let m_path = dir.join("muzik.wav");
         std::fs::write(&m_path, crate::tts::wav::wav_bytes(&music, 24_000)).unwrap();
         let mut m = Value::obj();
