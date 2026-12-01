@@ -93,6 +93,8 @@ const PAGE_MEASURE = `(() => {
       if (!bordered && !filled) continue;
       const q = box.getBoundingClientRect();
       if (q.width >= stage.width * 0.95 && q.height >= stage.height * 0.95) continue;
+      /* a line or a track with a knob on it is not a card */
+      if (px(q.width) < 24 || px(q.height) < 24) continue;
       const inner = { l: q.left + bw[3], t: q.top + bw[0], r: q.right - bw[1], b: q.bottom - bw[2] };
       let worst = null;
       for (const f of leaves) {
