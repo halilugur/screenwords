@@ -139,23 +139,35 @@ pub fn layout_notes(frames: &[Value]) -> (Vec<String>, Vec<String>) {
             if !is_placed(s) {
                 continue;
             }
-            match s.settled.or(s.rect) {
+            // Judged where it reaches least, now and once settled: something
+            // on its way in now (an overshoot) or a moment later (the next
+            // piece arriving from outside) is not left past the edge.
+            let judged = match (s.rect, s.settled) {
+                (Some([x, y, w, h]), Some([sx, sy, sw, sh])) => {
+                    let (left, top) = (x.max(sx), y.max(sy));
+                    Some([left, top, (x + w).min(sx + sw) - left, (y + h).min(sy + sh) - top])
+                }
+                (now, settled) => settled.or(now),
+            };
+            match judged {
                 // Where it sits against the edge is its design, not a slip.
                 Some(_) if s.bleed => {}
                 Some([x, y, w, h]) => {
+                    // How far it is reported past an edge: where it stays.
+                    let [rx, ry, rw, rh] = s.settled.or(s.rect).unwrap_or([x, y, w, h]);
                     let mut sides: Vec<String> = Vec::new();
                     let pct = |v: f64| (v * 100.0).round() as i64;
                     if x < -0.01 {
-                        sides.push(format!("{}% of the width past the left edge", pct(-x)));
+                        sides.push(format!("{}% of the width past the left edge", pct(-rx)));
                     }
                     if x + w > 1.01 {
-                        sides.push(format!("{}% of the width past the right edge", pct(x + w - 1.0)));
+                        sides.push(format!("{}% of the width past the right edge", pct(rx + rw - 1.0)));
                     }
                     if y < -0.01 {
-                        sides.push(format!("{}% of the height past the top edge", pct(-y)));
+                        sides.push(format!("{}% of the height past the top edge", pct(-ry)));
                     }
                     if y + h > 1.01 {
-                        sides.push(format!("{}% of the height past the bottom edge", pct(y + h - 1.0)));
+                        sides.push(format!("{}% of the height past the bottom edge", pct(ry + rh - 1.0)));
                     }
                     if !sides.is_empty() {
                         note(
@@ -655,6 +667,18 @@ mod tests {
         assert_eq!(notes.len(), 1, "a transition's covered moment is not a bare frame: {notes:?}");
         assert!(notes[0].contains("23.1s") && notes[0].contains("8%") && notes[0].contains("kineticType"), "{}", notes[0]);
         assert!(!notes[0].contains("kineticWords"), "captions are not the frame's content: {}", notes[0]);
+    }
+
+    #[test]
+    fn what_arrives_from_outside_a_moment_later_is_not_off_the_frame() {
+        // Blocks slide in from the left 0.9 s after this moment: in the frame
+        // now, past its edge in the settled look.
+        let arriving = r#"[{"id": "cmp_s", "componentId": "htmlOverlay_pist", "box": {"x": 0.07, "y": 0.1, "w": 0.6, "h": 0.4}, "settled": {"x": -0.3, "y": 0.1, "w": 0.97, "h": 0.4}, "cover": 0.24, "start": 33, "end": 47}]"#;
+        assert!(layout_notes(&[frame(40.3, arriving)]).0.is_empty());
+        let left_there = r#"[{"id": "cmp_s", "componentId": "htmlOverlay_pist", "box": {"x": -0.3, "y": 0.1, "w": 0.97, "h": 0.4}, "settled": {"x": -0.25, "y": 0.1, "w": 0.92, "h": 0.4}, "cover": 0.38, "start": 33, "end": 47}]"#;
+        let problems = layout_notes(&[frame(40.3, left_there)]).0;
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("25% of the width past the left edge"), "{problems:?}");
     }
 
     #[test]
