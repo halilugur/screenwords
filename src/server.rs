@@ -2330,7 +2330,10 @@ mod tests {
     }
 
     fn authored(text: &str) -> (std::sync::Arc<McpServer>, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("sw-audio-{}-{}", std::process::id(), text.len()));
+        // One bundle per call: tests run in parallel, and two texts can have the same length.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!("sw-audio-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let shared = std::sync::Arc::new(Mutex::new(Document::new(blank_project("Audio Test", true))));
@@ -2390,12 +2393,13 @@ mod tests {
     fn import_audio_times_words_from_the_file_check_voice_wrote() {
         // check-voice heard the take already; importing it must not run Whisper
         // again (three recognitions of one recording locked a 16 GB machine).
-        let (server, dir) = authored("Bunlara token deniyor.");
+        // Its own text, so its bundle is not the one the test above writes.
+        let (server, dir) = authored("Bunlara token diyoruz.");
         let samples: Vec<f32> = (0..72_000).map(|i| (i as f32 * 0.03).sin() * 0.3).collect();
         let wav_path = dir.join("ses.wav");
         std::fs::write(&wav_path, crate::tts::wav::wav_bytes(&samples, 24_000)).unwrap();
         let heard = dir.join("duyulan.json");
-        std::fs::write(&heard, r#"[{"text":"Bunlara","start":0.6,"end":1.1},{"text":"tokun","start":1.2,"end":1.6},{"text":"deniyor.","start":1.7,"end":2.3}]"#).unwrap();
+        std::fs::write(&heard, r#"[{"text":"Bunlara","start":0.6,"end":1.1},{"text":"tokun","start":1.2,"end":1.6},{"text":"diyoruz.","start":1.7,"end":2.3}]"#).unwrap();
         let mut doc = server.document.lock().unwrap();
         let mut a = Value::obj();
         a.set("file", Value::str(wav_path.to_str().unwrap()));

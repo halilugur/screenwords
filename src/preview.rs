@@ -120,6 +120,47 @@ fn is_placed(s: &Seen) -> bool {
 /// two placed components covering each other — wanted for text on a card,
 /// a mistake for a title under the captions). One line per finding, at the
 /// first moment it shows.
+/// The part of a 9:16 frame a phone shows clear of YouTube's own controls,
+/// in 1080 × 1920 pixels: an iPhone crops about 97 px off each side to fill
+/// its taller screen, the top bar (back, search) covers down to about 230,
+/// the channel name, title and buttons cover from about 1270 down, and the
+/// like / comment column covers the right edge. Measured on a real Short.
+pub const SHORTS_SAFE: [f64; 4] = [120.0, 230.0, 960.0, 1270.0];
+
+/// Text a Short shows where YouTube's buttons or the phone's crop would hide
+/// it: an HTML scene's words, or the captions. Judged once a scene has been
+/// on for a moment (an entrance may pass through the edge).
+pub fn shorts_safe_notes(frames: &[Value]) -> Vec<String> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let [left, top, right, bottom] = SHORTS_SAFE;
+    for frame in frames {
+        let t = frame.get("time").and_then(Value::as_f64).unwrap_or(0.0);
+        for row in frame.get("components").and_then(Value::as_array).unwrap_or(&[]) {
+            let id = row.get("id").and_then(Value::as_str).unwrap_or("");
+            let component = row.get("componentId").and_then(Value::as_str).unwrap_or("");
+            let start = row.get("start").and_then(Value::as_f64).unwrap_or(0.0);
+            let end = row.get("end").and_then(Value::as_f64).unwrap_or(f64::MAX);
+            let caption = component == "kineticWords" || component == "captions";
+            let Some(b) = row.get(if caption { "box" } else { "text" }).filter(|b| !b.is_null()) else { continue };
+            if !caption && (t - start < 0.6 || end - t < 0.3) {
+                continue;
+            }
+            let n = |k: &str| b.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+            let (x0, y0, x1, y1) = (n("x") * 1080.0, n("y") * 1920.0, (n("x") + n("w")) * 1080.0, (n("y") + n("h")) * 1920.0);
+            let mut sides = Vec::new();
+            if x0 < left { sides.push(format!("left edge at x {}", x0.round())) }
+            if x1 > right { sides.push(format!("right edge at x {}", x1.round())) }
+            if y0 < top { sides.push(format!("top at y {}", y0.round())) }
+            if y1 > bottom { sides.push(format!("bottom at y {}", y1.round())) }
+            if !sides.is_empty() && !out.iter().any(|(k, _)| k == id) {
+                let what = if caption { "captions" } else { "text" };
+                out.push((id.to_string(), format!("{component} ({id}) puts {what} under YouTube's Shorts controls at {t}s ({}; keep it within x {left}-{right}, y {top}-{bottom})", sides.join(", "))));
+            }
+        }
+    }
+    out.into_iter().map(|(_, text)| text).collect()
+}
+
 pub fn layout_notes(frames: &[Value]) -> (Vec<String>, Vec<String>) {
     let mut problems: Vec<(String, String)> = Vec::new();
     let mut overlaps: Vec<(String, String)> = Vec::new();
@@ -385,7 +426,11 @@ pub fn preview_frames(project: &crate::project::Project, base: &Path, args: &Val
             .find_map(|l| Value::parse(l.trim()).ok())
             .ok_or_else(|| "the preview tool printed no report".to_string())?;
         let frames: Vec<Value> = report.get("frames").and_then(Value::as_array).map(|f| f.to_vec()).unwrap_or_default();
-        let (problems, overlaps) = layout_notes(&frames);
+        let (mut problems, overlaps) = layout_notes(&frames);
+        // A 9:16 film is a Short: what YouTube lays over it hides text there.
+        if (height / width - 16.0 / 9.0).abs() < 0.01 {
+            problems.extend(shorts_safe_notes(&frames));
+        }
         let mut r = Value::obj();
         r.set("sheet", report.get("sheet").cloned().unwrap_or(Value::Null));
         r.set("durationSeconds", Value::from_f64((duration * 100.0).round() / 100.0));
@@ -624,6 +669,22 @@ mod tests {
 
     fn frame(time: f64, rows: &str) -> Value {
         Value::parse(&format!(r#"{{"time": {time}, "path": "f.png", "components": {rows}}}"#)).unwrap()
+    }
+
+    #[test]
+    fn text_and_captions_under_the_shorts_controls_are_problems() {
+        // As on an iPhone: a label at the left edge (cropped), captions at 78 %
+        // of the height (under the channel name), a title in the top bar.
+        let rows = r#"[{"id": "cmp_s", "componentId": "htmlOverlay_kaynak", "start": 10, "end": 20, "box": {"x": 0, "y": 0, "w": 1, "h": 1},
+                         "text": {"x": 0.02, "y": 0.05, "w": 0.8, "h": 0.2}},
+                        {"id": "cmp_k", "componentId": "kineticWords", "start": 0, "end": 60, "box": {"x": 0.2, "y": 0.75, "w": 0.6, "h": 0.05}},
+                        {"id": "cmp_ok", "componentId": "htmlOverlay_ic", "start": 10, "end": 20, "text": {"x": 0.15, "y": 0.2, "w": 0.7, "h": 0.4}}]"#;
+        let notes = shorts_safe_notes(&[frame(12.0, rows)]);
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes[0].contains("cmp_s") && notes[0].contains("left edge at x 22") && notes[0].contains("top at y 96"), "{notes:?}");
+        assert!(notes[1].contains("captions") && notes[1].contains("bottom at y 1536"), "{notes:?}");
+        // A scene just opening is not judged yet.
+        assert!(shorts_safe_notes(&[frame(10.2, rows)]).iter().all(|n| !n.contains("cmp_s")));
     }
 
     #[test]

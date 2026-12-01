@@ -428,6 +428,13 @@ if (kinP.position && typeof kinP.position.y === 'number') {
   kin.style.transform = 'translateY(-50%)';
   kin.style.alignItems = 'center';
 }
+/* width: the share of the frame the captions may use, centred (a Shorts
+   phone crops the sides and lays its buttons over the right) */
+if (typeof kinP.width === 'number' && kinP.width > 0 && kinP.width < 1) {
+  const side = ((1 - kinP.width) / 2 * 100).toFixed(2) + '%';
+  kin.style.left = side;
+  kin.style.right = side;
+}
 /* size is pixels in the 1080-wide drawing space (as for every component);
    the overlays are laid out on a 340-px base stage and scaled by --sx. */
 if (typeof kinP.size === 'number' && kinP.size > 0) {

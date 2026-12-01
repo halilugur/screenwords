@@ -171,6 +171,12 @@ const PAGE_MEASURE = `(() => {
         }
         if (r > l && b > t) row.box = { x: (l - stage.left) / stage.width, y: (t - stage.top) / stage.height, w: (r - l) / stage.width, h: (b - t) / stage.height };
         row.cramped = crampedIn(scene.shadowRoot, leaves, stage, W);
+        /* where the scene's words sit (pictures may bleed; text may not) */
+        const words = leaves.filter(f => f.el.tagName !== 'IMG' && (f.el.textContent || '').trim());
+        if (words.length) {
+          const wl = Math.min(...words.map(f => f.l)), wt = Math.min(...words.map(f => f.t)), wr = Math.max(...words.map(f => f.r)), wb = Math.max(...words.map(f => f.b));
+          row.text = { x: (wl - stage.left) / stage.width, y: (wt - stage.top) / stage.height, w: (wr - wl) / stage.width, h: (wb - wt) / stage.height };
+        }
       } else if (domId) {
         const el = document.getElementById(domId);
         const shown = el && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden'

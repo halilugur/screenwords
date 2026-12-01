@@ -22,6 +22,13 @@ struct Beat {
     enter: &'static str,
 }
 
+/// Where a Short's captions sit: above what the YouTube Shorts player lays
+/// over the bottom of the picture (channel name, title, buttons — from about
+/// 66 % of the height down, measured on an iPhone) and clear of the button
+/// column on the right; a phone also crops about 9 % off each side.
+const SHORTS_CAPTION_Y: f64 = 0.60;
+const SHORTS_CAPTION_WIDTH: f64 = 0.62;
+
 struct Template {
     id: &'static str,
     what: &'static str,
@@ -35,7 +42,7 @@ struct Template {
     /// Captions drawn into the picture (size, height in the frame), or None:
     /// a long video's viewers switch YouTube's captions on, fed an exact SRT
     /// from export_subtitles, and its designed scenes stay uncluttered.
-    burned_captions: Option<(i64, f64)>,
+    burned_captions: Option<(i64, f64, f64)>,
     beats: &'static [Beat],
 }
 
@@ -49,7 +56,7 @@ const TEMPLATES: &[Template] = &[
         scene: "1.5-3 s per scene, one idea each",
         music: "drive",
         music_gain: -7.0,
-        burned_captions: Some((60, 0.78)),
+        burned_captions: Some((60, SHORTS_CAPTION_Y, SHORTS_CAPTION_WIDTH)),
         beats: &[
             Beat { id: "hook", repeats: false, rule: "0-3 s: a question or a surprising claim, never the logo; the key word on screen within 2 s", visual: "real", enter: "open on a moving image, no fade-in" },
             Beat { id: "setup", repeats: false, rule: "what we are talking about, in one plain sentence", visual: "concept", enter: "push: the explanation starts" },
@@ -69,7 +76,7 @@ const TEMPLATES: &[Template] = &[
         scene: "1-2 s per scene",
         music: "drive",
         music_gain: -8.0,
-        burned_captions: Some((60, 0.78)),
+        burned_captions: Some((60, SHORTS_CAPTION_Y, SHORTS_CAPTION_WIDTH)),
         beats: &[
             Beat { id: "hook", repeats: false, rule: "the headline as a claim in under 2 s", visual: "real", enter: "open on the news itself, no fade-in" },
             Beat { id: "what", repeats: false, rule: "who, what, when, with the real source on screen (a screenshot of the announcement or article)", visual: "real", enter: "hard cut" },
@@ -212,11 +219,11 @@ pub fn start(doc: &mut Document, args: &Value) -> Result<Value, EditError> {
         chapter.set("time", Value::parse(&format!(r#"{{"wordId":"w{first}"}}"#)).unwrap());
         ops.push(EditOp::new("add_chapter", chapter));
     }
-    if let Some((size, y)) = t.burned_captions {
+    if let Some((size, y, width)) = t.burned_captions {
         ops.push(EditOp::new(
             "add_component",
             Value::parse(&format!(
-                r#"{{"componentId":"kineticWords","start":{{"seconds":0}},"end":{{"wordId":"w{}","offset":0.3}},"params":{{"position":{{"x":0.5,"y":{y}}},"size":{size}}}}}"#,
+                r#"{{"componentId":"kineticWords","start":{{"seconds":0}},"end":{{"wordId":"w{}","offset":0.3}},"params":{{"position":{{"x":0.5,"y":{y}}},"width":{width},"size":{size}}}}}"#,
                 next - 1
             ))
             .unwrap(),
