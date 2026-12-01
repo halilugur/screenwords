@@ -5,6 +5,7 @@
  * Chrome underneath also serves capture-page.mjs.
  */
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -92,6 +93,16 @@ export function freePort() {
   });
 }
 
+/* The film's sound as the page embeds it (a data: URI, or ''), read from the
+   file: a long film's track is too big for one DevTools message, and the
+   protocol then never answers. */
+function embeddedSound(htmlPath) {
+  const page = readFileSync(htmlPath, 'latin1');
+  const key = '"audioData":"';
+  const at = page.indexOf(key);
+  return at < 0 ? '' : page.slice(at + key.length, page.indexOf('"', at + key.length));
+}
+
 export async function openStage({ htmlPath, port, profileDir, onChild }) {
   const { ws, send, evaluate, navigate } = await openChrome({ port, profileDir, onChild });
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
@@ -131,8 +142,9 @@ export async function openStage({ htmlPath, port, profileDir, onChild }) {
     const r = box.getBoundingClientRect();
     if (Math.round(r.width) !== W || Math.round(r.height) !== H || r.left !== 0 || r.top !== 0 || canvas.width !== W || canvas.height !== H)
       throw new Error('stage is ' + r.width + 'x' + r.height + ' at ' + r.left + ',' + r.top + ', canvas ' + canvas.width + 'x' + canvas.height + ', not the ' + W + 'x' + H + ' frame');
-    return JSON.stringify({ width: W, height: H, duration: D.duration || 0, audio: D.audioData || '' });
+    return JSON.stringify({ width: W, height: H, duration: D.duration || 0 });
   })()`));
+  info.audio = embeddedSound(htmlPath);
 
   /* Webfonts must be in before the first frame, or early captions are set
      in the fallback face. */

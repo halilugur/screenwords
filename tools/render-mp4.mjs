@@ -30,7 +30,7 @@
  * --workers is accepted for older callers and ignored.
  */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, renameSync } from 'node:fs';
 import { tmpdir, setPriority } from 'node:os';
 import { join } from 'node:path';
 import { openStage, freePort, CHROME, sleep } from './stage-page.mjs';
@@ -133,7 +133,32 @@ async function levelSound(path) {
     gain += quiet;
     if (over > 0) limit -= over + 0.1;
   }
-  return { path: out, gain };
+  return { path: out, gain, limit };
+}
+
+function runFfmpeg(args) {
+  return new Promise(res => {
+    const p = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: 'ignore' });
+    p.on('error', () => res(false));
+    p.on('close', code => res(code === 0));
+  });
+}
+
+/* AAC can overshoot a limited WAV by several decibels on one sharp consonant
+   (a 10-minute film whose WAV peaked at -1.5 dBTP came out at +2.5), so the
+   MP4 itself is measured: while its peak passes the ceiling, the levelled
+   sound is limited lower and encoded again under the same picture, which is
+   copied, not re-encoded (three tries at most). */
+async function holdPeak(level, seconds) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const made = await measureSound(outPath);
+    if (!made || made.truePeakDBTP <= truePeak) return;
+    level.limit -= made.truePeakDBTP - truePeak + 0.3;
+    const wav = join(tmp, 'held.wav'), mp4 = join(tmp, 'held.mp4');
+    const limited = await runFfmpeg(['-i', level.path, '-af', `alimiter=limit=${Math.pow(10, level.limit / 20).toFixed(4)}:level=false:attack=1:release=60`, '-c:a', 'pcm_s16le', wav]);
+    if (!limited || !(await runFfmpeg(['-i', outPath, '-i', wav, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-t', seconds.toFixed(4), mp4]))) return;
+    renameSync(mp4, outPath);
+  }
 }
 
 /* ffmpeg reads JPEG frames from stdin; the writer waits on the pipe so a
@@ -333,6 +358,7 @@ try {
   }
   /* What came out, measured from the file: `report {…}` on its own line. */
   const report = async () => {
+    if (level) await holdPeak(level, frames / fps);
     const sound = audioPath ? await measureSound(outPath) : null;
     if (sound && level) sound.gainDB = Math.round(level.gain * 100) / 100;
     console.log('report ' + JSON.stringify({ width: info.width, height: info.height, fps, frames, sound }));
