@@ -176,6 +176,10 @@ const PAGE_MEASURE = `(() => {
         if (words.length) {
           const wl = Math.min(...words.map(f => f.l)), wt = Math.min(...words.map(f => f.t)), wr = Math.max(...words.map(f => f.r)), wb = Math.max(...words.map(f => f.b));
           row.text = { x: (wl - stage.left) / stage.width, y: (wt - stage.top) / stage.height, w: (wr - wl) / stage.width, h: (wb - wt) / stage.height };
+          /* the first words that reach under the like / comment column of a Short (x > 870, y > 940 of 1080 x 1920) */
+          const k = W / stage.width;
+          const under = words.find(f => (f.r - stage.left) * k > 870 && (f.b - stage.top) * k > 940 && (f.l - stage.left) * k < 960);
+          if (under) row.underButtons = { what: (under.el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 32), x: Math.round((under.r - stage.left) * k), y: Math.round((under.b - stage.top) * k) };
         }
       } else if (domId) {
         const el = document.getElementById(domId);

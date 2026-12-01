@@ -126,6 +126,9 @@ fn is_placed(s: &Seen) -> bool {
 /// the channel name, title and buttons cover from about 1270 down, and the
 /// like / comment column covers the right edge. Measured on a real Short.
 pub const SHORTS_SAFE: [f64; 4] = [120.0, 230.0, 960.0, 1270.0];
+/// Where the like / comment / share column begins: right of this x and below
+/// this y, text sits under the buttons.
+pub const SHORTS_BUTTONS: [f64; 2] = [870.0, 940.0];
 
 /// Text a Short shows where YouTube's buttons or the phone's crop would hide
 /// it: an HTML scene's words, or the captions. Judged once a scene has been
@@ -152,6 +155,11 @@ pub fn shorts_safe_notes(frames: &[Value]) -> Vec<String> {
             if x1 > right { sides.push(format!("right edge at x {}", x1.round())) }
             if y0 < top { sides.push(format!("top at y {}", y0.round())) }
             if y1 > bottom { sides.push(format!("bottom at y {}", y1.round())) }
+            if let Some(u) = row.get("underButtons").filter(|u| !u.is_null()) {
+                let what = u.get("what").and_then(Value::as_str).unwrap_or("");
+                let at = |k: &str| u.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+                sides.push(format!("“{what}” under the like / comment column (reaches x {}, y {}; keep x ≤ {} below y {})", at("x"), at("y"), SHORTS_BUTTONS[0], SHORTS_BUTTONS[1]))
+            }
             if !sides.is_empty() && !out.iter().any(|(k, _)| k == id) {
                 let what = if caption { "captions" } else { "text" };
                 out.push((id.to_string(), format!("{component} ({id}) puts {what} under YouTube's Shorts controls at {t}s ({}; keep it within x {left}-{right}, y {top}-{bottom})", sides.join(", "))));
@@ -678,9 +686,11 @@ mod tests {
         let rows = r#"[{"id": "cmp_s", "componentId": "htmlOverlay_kaynak", "start": 10, "end": 20, "box": {"x": 0, "y": 0, "w": 1, "h": 1},
                          "text": {"x": 0.02, "y": 0.05, "w": 0.8, "h": 0.2}},
                         {"id": "cmp_k", "componentId": "kineticWords", "start": 0, "end": 60, "box": {"x": 0.2, "y": 0.75, "w": 0.6, "h": 0.05}},
-                        {"id": "cmp_ok", "componentId": "htmlOverlay_ic", "start": 10, "end": 20, "text": {"x": 0.15, "y": 0.2, "w": 0.7, "h": 0.4}}]"#;
+                        {"id": "cmp_ok", "componentId": "htmlOverlay_ic", "start": 10, "end": 20, "text": {"x": 0.15, "y": 0.2, "w": 0.7, "h": 0.4}},
+                        {"id": "cmp_r", "componentId": "htmlOverlay_ayar", "start": 10, "end": 20, "text": {"x": 0.15, "y": 0.4, "w": 0.72, "h": 0.15}, "underButtons": {"what": "Ödemede onay iste", "x": 945, "y": 1000}}]"#;
         let notes = shorts_safe_notes(&[frame(12.0, rows)]);
-        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert_eq!(notes.len(), 3, "{notes:?}");
+        assert!(notes[2].contains("cmp_r") && notes[2].contains("“Ödemede onay iste” under the like / comment column"), "{notes:?}");
         assert!(notes[0].contains("cmp_s") && notes[0].contains("left edge at x 22") && notes[0].contains("top at y 96"), "{notes:?}");
         assert!(notes[1].contains("captions") && notes[1].contains("bottom at y 1536"), "{notes:?}");
         // A scene just opening is not judged yet.
