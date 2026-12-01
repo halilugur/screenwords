@@ -179,6 +179,35 @@ const PAGE_MEASURE = `(() => {
           /* the first words that reach under the like / comment column of a Short (x > 870, y > 940 of 1080 x 1920) */
           const k = W / stage.width;
           const under = words.find(f => (f.r - stage.left) * k > 870 && (f.b - stage.top) * k > 940 && (f.l - stage.left) * k < 960);
+          /* does a filled card around el (not around other) cover the other text? */
+          const hides = (el, other) => {
+            for (let p = el; p; p = p.parentElement) {
+              if (p.contains(other.el)) return false;
+              const look = getComputedStyle(p), bg = look.backgroundColor;
+              const alpha = /rgba?\\(([^)]*)\\)/.exec(bg); const parts = alpha ? alpha[1].split(',') : [];
+              const solid = parts.length === 3 || (parts.length === 4 && parseFloat(parts[3]) > 0.85);
+              if (!solid) continue;
+              const q = p.getBoundingClientRect();
+              if (q.left <= other.l + 1 && q.top <= other.t + 1 && q.right >= other.r - 1 && q.bottom >= other.b - 1) return true;
+            }
+            return false;
+          };
+          /* two pieces of text over each other (neither holding the other): unreadable */
+          const crossed = [];
+          for (let i = 0; i < words.length && crossed.length < 3; i++) for (let j = i + 1; j < words.length; j++) {
+            const a = words[i], c = words[j];
+            if (a.el.contains(c.el) || c.el.contains(a.el)) continue;
+            /* a card laid over the other text hides it (a dialog over a page): not a collision */
+            if (hides(c.el, a) || hides(a.el, c)) continue;
+            const ix = Math.min(a.r, c.r) - Math.max(a.l, c.l), iy = Math.min(a.b, c.b) - Math.max(a.t, c.t);
+            if (ix <= 0 || iy <= 0) continue;
+            const small = Math.min((a.r - a.l) * (a.b - a.t), (c.r - c.l) * (c.b - c.t));
+            if (small > 0 && ix * iy / small > 0.2) {
+              const say = f => (f.el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 32);
+              crossed.push({ a: say(a), b: say(c), key: say(a) + '|' + say(c), share: Math.round(ix * iy / small * 100) });
+            }
+          }
+          if (crossed.length) row.crossed = crossed;
           if (under) row.underButtons = { what: (under.el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 32), x: Math.round((under.r - stage.left) * k), y: Math.round((under.b - stage.top) * k) };
         }
       } else if (domId) {
@@ -307,6 +336,7 @@ try {
         if (s && s.box && row.end - later > 0.02) row.settled = s.box;
         /* a card still popping in is not cramped: only what stays so counts */
         if (row.cramped && s && row.end - later > 0.02) row.cramped = row.cramped.filter(c => (s.cramped || []).some(d => d.key === c.key));
+        if (row.crossed && s && row.end - later > 0.02) row.crossed = row.crossed.filter(c => (s.crossed || []).some(d => d.key === c.key));
       }
     }
     frames.push({ time: Math.round(at * 1000) / 1000, path: file, components, detail });

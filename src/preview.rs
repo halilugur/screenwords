@@ -277,6 +277,15 @@ pub fn layout_notes(frames: &[Value]) -> (Vec<String>, Vec<String>) {
                 };
                 note(&mut problems, format!("{id}:cramped:{}", text("key")), finding);
             }
+            for c in row.get("crossed").and_then(Value::as_array).unwrap_or(&[]) {
+                let text = |k: &str| c.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+                let share = c.get("share").and_then(Value::as_f64).unwrap_or(0.0);
+                note(
+                    &mut problems,
+                    format!("{id}:crossed:{}", text("key")),
+                    format!("“{}” and “{}” lie over each other in {who} at {t}s ({share}% of the smaller; move one or time them apart)", text("a"), text("b")),
+                );
+            }
         }
         // A scene still opening over the one before it (set_scenes lead)
         // passes over everything on its way in: a transition, not a collision.
@@ -708,6 +717,10 @@ mod tests {
         assert_eq!(problems.len(), 2, "one line per piece, not per frame: {problems:?}");
         assert!(problems[0].contains("spills 38 px out of the right") && problems[0].contains("Nasıl yardım"), "{problems:?}");
         assert!(problems[1].contains("touches the bottom border") && problems[1].contains("1 px"), "{problems:?}");
+        let crossed = r#"[{"id": "cmp_c", "componentId": "htmlOverlay_dar", "box": {"x": 0.1, "y": 0.2, "w": 0.8, "h": 0.3}, "cover": 0.24, "start": 0, "end": 9,
+            "crossed": [{"a": "Siteye gir", "b": "Tarihi seç", "key": "s|t", "share": 64}]}]"#;
+        let found = layout_notes(&[frame(4.0, crossed)]).0;
+        assert!(found.iter().any(|p| p.contains("“Siteye gir” and “Tarihi seç” lie over each other") && p.contains("64%")), "{found:?}");
     }
 
     #[test]
