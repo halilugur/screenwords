@@ -25,9 +25,10 @@ struct Beat {
 /// Where a Short's captions sit: above what the YouTube Shorts player lays
 /// over the bottom of the picture (channel name, title, buttons — from about
 /// 66 % of the height down, measured on an iPhone) and clear of the button
-/// column on the right; a phone also crops about 9 % off each side.
+/// column on the right (the spoken word grows 10 %, so the box stays short
+/// of x 870); a phone also crops about 9 % off each side.
 const SHORTS_CAPTION_Y: f64 = 0.60;
-const SHORTS_CAPTION_WIDTH: f64 = 0.62;
+const SHORTS_CAPTION_WIDTH: f64 = 0.58;
 
 struct Template {
     id: &'static str,
