@@ -212,6 +212,23 @@ pub fn layout_notes(frames: &[Value]) -> (Vec<String>, Vec<String>) {
                 }
             }
         }
+        // An HTML scene's piece outside its card, or pressed against the card's
+        // border (measured in the page, kept only when it stays so once settled).
+        for row in frame.get("components").and_then(Value::as_array).unwrap_or(&[]) {
+            let id = row.get("id").and_then(Value::as_str).unwrap_or("");
+            let who = format!("{} ({id})", row.get("componentId").and_then(Value::as_str).unwrap_or(""));
+            for c in row.get("cramped").and_then(Value::as_array).unwrap_or(&[]) {
+                let text = |k: &str| c.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+                let gap = c.get("gap").and_then(Value::as_f64).unwrap_or(0.0);
+                let (what, card, side) = (text("what"), text("box"), text("side"));
+                let finding = if text("kind") == "spills" {
+                    format!("“{what}” spills {} px out of the {side} of its box “{card}” in {who} at {t}s (make the box bigger or the piece smaller)", -gap)
+                } else {
+                    format!("“{what}” touches the {side} border of its box “{card}” in {who} at {t}s ({gap} px; leave at least 12)")
+                };
+                note(&mut problems, format!("{id}:cramped:{}", text("key")), finding);
+            }
+        }
         // A scene still opening over the one before it (set_scenes lead)
         // passes over everything on its way in: a transition, not a collision.
         let is_html = |s: &Seen| s.component_id.starts_with("htmlOverlay_");
@@ -607,6 +624,19 @@ mod tests {
 
     fn frame(time: f64, rows: &str) -> Value {
         Value::parse(&format!(r#"{{"time": {time}, "path": "f.png", "components": {rows}}}"#)).unwrap()
+    }
+
+    #[test]
+    fn a_piece_outside_its_card_or_against_its_border_is_a_problem() {
+        // Seen in a 16:9 film: a speech bubble wider than its card, and the
+        // last row of a list sitting on the card's bottom border.
+        let rows = r#"[{"id": "cmp_k", "componentId": "htmlOverlay_b4", "box": {"x": 0.05, "y": 0.2, "w": 0.9, "h": 0.5}, "cover": 0.45, "start": 280, "end": 300,
+            "cramped": [{"what": "Nasıl yardım edebilirim?", "box": "1 İnsanlar önce örnek konuşmalar", "side": "right", "kind": "spills", "gap": -38, "key": "a|b"},
+                        {"what": "3", "box": "2 Cevapları iyiden kötüye sırala", "side": "bottom", "kind": "touches", "gap": 1, "key": "c|d"}]}]"#;
+        let problems = layout_notes(&[frame(290.0, rows), frame(292.0, rows)]).0;
+        assert_eq!(problems.len(), 2, "one line per piece, not per frame: {problems:?}");
+        assert!(problems[0].contains("spills 38 px out of the right") && problems[0].contains("Nasıl yardım"), "{problems:?}");
+        assert!(problems[1].contains("touches the bottom border") && problems[1].contains("1 px"), "{problems:?}");
     }
 
     #[test]

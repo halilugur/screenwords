@@ -74,6 +74,40 @@ process.on('SIGTERM', () => { cleanup(); process.exit(143); });
 
 /* In the page: the painted box of each component active at time `at`. */
 const PAGE_MEASURE = `(() => {
+  /* What an HTML scene shows outside the card that holds it, or pressed
+     against the card's border: a box is an element with a visible border,
+     or a filled one holding other elements. Each finding names the piece
+     and the box by their text and says by how many pixels (1080-wide). */
+  const TOUCH = 4;
+  const crampedIn = (root, leaves, stage, W) => {
+    const px = v => v / stage.width * W;
+    const out = [];
+    const name = el => ((el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 32)) || el.tagName.toLowerCase() + (el.classList[0] ? '.' + el.classList[0] : '');
+    for (const box of root.querySelectorAll('*')) {
+      if (box.tagName === 'STYLE' || !box.firstElementChild) continue;
+      const look = getComputedStyle(box);
+      if (look.visibility === 'hidden' || look.display === 'none' || Number(look.opacity) < 0.05) continue;
+      const seen = c => c && !/rgba\\([^)]*,\\s*0\\)|transparent/.test(c);
+      const bw = ['Top', 'Right', 'Bottom', 'Left'].map(k => look['border' + k + 'Style'] !== 'none' && seen(look['border' + k + 'Color']) ? parseFloat(look['border' + k + 'Width']) || 0 : 0);
+      const bordered = bw.some(v => v > 0), filled = seen(look.backgroundColor) || look.backgroundImage !== 'none';
+      if (!bordered && !filled) continue;
+      const q = box.getBoundingClientRect();
+      if (q.width >= stage.width * 0.95 && q.height >= stage.height * 0.95) continue;
+      const inner = { l: q.left + bw[3], t: q.top + bw[0], r: q.right - bw[1], b: q.bottom - bw[2] };
+      let worst = null;
+      for (const f of leaves) {
+        if (f.el === box || !box.contains(f.el)) continue;
+        const gaps = { left: f.l - inner.l, top: f.t - inner.t, right: inner.r - f.r, bottom: inner.b - f.b };
+        for (const side in gaps) {
+          const g = px(gaps[side]);
+          const kind = g < -1 ? 'spills' : bordered && g < TOUCH ? 'touches' : null;
+          if (kind && (!worst || g < worst.gap)) worst = { what: name(f.el), box: name(box), side, kind, gap: Math.round(g), key: name(f.el) + '|' + name(box) };
+        }
+      }
+      if (worst) out.push(worst);
+    }
+    return out;
+  };
   const DOM = { titleCard: 'title', numberCounter: 'counter', lowerThird: 'lower', kineticWords: 'kinetic', captions: 'kinetic', subtitleBar: 'subbar' };
   const S = 4;                       /* measured at a quarter of the drawing space */
   return (at, withElements) => {
@@ -105,6 +139,7 @@ const PAGE_MEASURE = `(() => {
           }
           return w;
         };
+        const leaves = [];
         for (const el of scene.shadowRoot.querySelectorAll('*')) {
           if (el.tagName === 'STYLE') continue;
           /* a leaf, or an element with text of its own beside its children
@@ -123,6 +158,7 @@ const PAGE_MEASURE = `(() => {
             el_l = Math.min(el_l, ql); el_t = Math.min(el_t, qt); el_r = Math.max(el_r, qr); el_b = Math.max(el_b, qb);
           }
           if (el_r <= el_l) continue;
+          leaves.push({ el, l: el_l, t: el_t, r: el_r, b: el_b });
           l = Math.min(l, el_l); t = Math.min(t, el_t); r = Math.max(r, el_r); b = Math.max(b, el_b);
           if (withElements) {
             const px = v => Math.round(v / stage.width * W);
@@ -132,6 +168,7 @@ const PAGE_MEASURE = `(() => {
           }
         }
         if (r > l && b > t) row.box = { x: (l - stage.left) / stage.width, y: (t - stage.top) / stage.height, w: (r - l) / stage.width, h: (b - t) / stage.height };
+        row.cramped = crampedIn(scene.shadowRoot, leaves, stage, W);
       } else if (domId) {
         const el = document.getElementById(domId);
         const shown = el && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden'
@@ -256,6 +293,8 @@ try {
       for (const row of components) {
         const s = settled.find(x => x.id === row.id);
         if (s && s.box && row.end - later > 0.02) row.settled = s.box;
+        /* a card still popping in is not cramped: only what stays so counts */
+        if (row.cramped && s && row.end - later > 0.02) row.cramped = row.cramped.filter(c => (s.cramped || []).some(d => d.key === c.key));
       }
     }
     frames.push({ time: Math.round(at * 1000) / 1000, path: file, components, detail });
