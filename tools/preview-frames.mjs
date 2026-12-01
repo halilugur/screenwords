@@ -260,9 +260,13 @@ const PAGE_MEASURE = `(() => {
 const PAGE_DETAIL = `(async png => {
   try {
     const src = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob());
-    const GW = 27, GH = Math.max(1, Math.round(27 * src.height / src.width)), CS = 8;
+    /* a Short is judged on what the phone shows clear of YouTube's controls
+       (x 120-960, y 230-1270 of 1080 x 1920): the rest is covered anyway */
+    const short = Math.abs(src.height / src.width - 16 / 9) < 0.01;
+    const [vx, vy, vw, vh] = short ? [120 / 1080 * src.width, 230 / 1920 * src.height, 840 / 1080 * src.width, 1040 / 1920 * src.height] : [0, 0, src.width, src.height];
+    const GW = 27, GH = Math.max(1, Math.round(27 * vh / vw)), CS = 8;
     const c = new OffscreenCanvas(GW * CS, GH * CS), o = c.getContext('2d', { willReadFrequently: true });
-    o.drawImage(src, 0, 0, GW * CS, GH * CS);
+    o.drawImage(src, vx, vy, vw, vh, 0, 0, GW * CS, GH * CS);
     const px = o.getImageData(0, 0, GW * CS, GH * CS).data;
     const cells = [];
     for (let gy = 0; gy < GH; gy++) for (let gx = 0; gx < GW; gx++) {
