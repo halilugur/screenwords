@@ -50,7 +50,7 @@ Usage:
   screenwords srt <project> [--format srt|vtt] [--max-chars N] [--out FILE]
       export_subtitles of the edited transcript.
   screenwords check-voice <audio>... (--text T | --text-file F) [--language tr]
-                 [--model base] [--say-as FILE.json]
+                 [--model base] [--say-as FILE.json] [--heard-out FILE.json]
       Hear a recording with Whisper and compare it to the text it reads:
       prints JSON {seconds, wordsPerSecond, pitchSpread (semitones: flat near
       2, lively above 3), coverage, largeDifferences, differenceCount,
@@ -60,6 +60,9 @@ Usage:
       than two letters, digits aside), then a natural pace (1.9-2.9 words a
       second), then the liveliest pitch.
       --say-as holds {written: reading} for words read otherwise on purpose.
+      --heard-out writes what Whisper heard in the take to use, as
+      [{text, start, end}]: import_audio {heard: FILE} times the words from
+      it, so the recording is recognized once.
   screenwords mcp
       The stdio MCP proxy (the screenwords-mcp helper's role). Env:
       SCREENWORDS_MCP_TOKEN (required), SCREENWORDS_MCP_PORT (default 47823),
@@ -151,7 +154,7 @@ fn cmd_check_voice(args: &[String]) -> Result<ExitCode, String> {
     let model = opt("--model").unwrap_or_else(|| "base".into());
     let script: Vec<String> = text.split_whitespace().map(str::to_string).collect();
     // (large differences, off the natural pace, -pitch spread): smallest is best.
-    let mut ranked: Vec<((usize, bool, f64), Value)> = Vec::new();
+    let mut ranked: Vec<((usize, bool, f64), Value, Vec<screenwords::align::Heard>)> = Vec::new();
     for audio in &takes {
         let heard = screenwords::align::run_whisper(Path::new(audio), &language, &model)?;
         let (_, stats, differences) = screenwords::align::check(&script, &say_as, &heard);
@@ -183,16 +186,27 @@ fn cmd_check_voice(args: &[String]) -> Result<ExitCode, String> {
                     .collect(),
             ),
         );
-        ranked.push(((large, !NATURAL_PACE.contains(&pace), -spread), r));
-    }
-    if ranked.len() == 1 {
-        println!("{}", ranked[0].1.to_string_pretty(false));
-        return Ok(ExitCode::SUCCESS);
+        ranked.push(((large, !NATURAL_PACE.contains(&pace), -spread), r, heard));
     }
     let best = ranked.iter().min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)).expect("at least one take");
+    // What Whisper heard in the take that will be used, for import_audio {heard}.
+    if let Some(out) = opt("--heard-out") {
+        let words = best.2.iter().map(|(text, start, end)| {
+            let mut w = Value::obj();
+            w.set("text", Value::str(text));
+            w.set("start", Value::from_f64(*start));
+            w.set("end", Value::from_f64(*end));
+            w
+        });
+        std::fs::write(&out, Value::Array(words.collect()).to_string_pretty(false)).map_err(|e| format!("cannot write {out}: {e}"))?;
+    }
+    if ranked.len() == 1 {
+        println!("{}", best.1.to_string_pretty(false));
+        return Ok(ExitCode::SUCCESS);
+    }
     let mut r = Value::obj();
     r.set("best", best.1.get("file").cloned().unwrap_or(Value::Null));
-    r.set("takes", Value::Array(ranked.iter().map(|(_, take)| take.clone()).collect()));
+    r.set("takes", Value::Array(ranked.iter().map(|(_, take, _)| take.clone()).collect()));
     println!("{}", r.to_string_pretty(false));
     Ok(ExitCode::SUCCESS)
 }

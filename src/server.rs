@@ -185,13 +185,13 @@ fn tool_properties(name: &str) -> &'static str {
         "import_image" => r#"{"page": {"type": "string", "description": "an http(s) page to screenshot"}, "url": {"type": "string", "description": "an image URL"}, "file": {"type": "string", "description": "a local image path"}, "name": {"type": "string", "description": "the file name to keep it under"}, "width": {"type": "number", "description": "page: viewport width, CSS px (default 1280)"}, "height": {"type": "number", "description": "page: viewport height (default 800)"}, "scale": {"type": "number", "description": "page: device pixels per CSS px, 1-3 (default 2)"}, "wait": {"type": "number", "description": "page: ms to wait after load (default 1200)"}, "full": {"type": "boolean", "description": "page: the whole page, not the first screen"}}"#,
         "set_scenes" => r#"{"scenes": {"type": "array", "description": "in order", "items": {"type": "object", "properties": {"name": {"type": "string", "description": "the scene's slug (htmlOverlay_<name>)"}, "at": {"type": "string", "description": "the word id the scene starts on; the first scene may leave it out and start at 0"}, "html": {"type": "string"}, "css": {"type": "string", "description": "this scene's own CSS"}, "lead": {"type": "number", "description": "seconds this scene opens before its cut, over the scene before it (an iris, a push)"}, "z": {"type": "number", "description": "zIndex, to sit above the scene it opens over"}}, "required": ["name", "html"]}}, "css": {"description": "CSS every scene shares (a type scale, entrance classes): a string, or several in order"}}"#,
         "undo" => r#"{"expectLabel": {"type": "string"}}"#,
-        "import_audio" => r#"{"file": {"type": "string", "description": "a local audio file (wav, m4a, mp3, flac, aiff…)"}, "role": {"type": "string", "enum": ["voice", "music", "sfx"], "description": "default voice"}, "start": {"type": "number", "description": "seconds on the timeline (default 0)"}, "gainDB": {"type": "number"}, "name": {"type": "string"}, "align": {"type": "boolean", "description": "voice: time the transcript's words to it (default true)"}, "replace": {"type": "boolean", "description": "voice: take the place of the narration already in the film (default true; false keeps both)"}, "language": {"type": "string"}, "model": {"type": "string", "description": "Whisper model for align (default base)"}, "sayAs": {"type": "object", "description": "voice: {written: reading} for words it was told to say otherwise (align_transcript)"}, "bpm": {"type": "number", "description": "music: the tempo it was made at, when known; the beat is measured within 2 BPM of it (without it, between 60 and 180)"}, "firstBeat": {"type": "number", "description": "music: seconds into the file of the first beat; with bpm, both are taken as told instead of measured"}, "fadeIn": {"type": "number", "description": "music: seconds (default 0.3)"}, "fadeOut": {"type": "number", "description": "music: seconds, at the end of the film (default 1.8)"}, "replace": {"type": "boolean", "description": "voice and music: false keeps the one already there (default true)"}}"#,
+        "import_audio" => r#"{"file": {"type": "string", "description": "a local audio file (wav, m4a, mp3, flac, aiff…)"}, "role": {"type": "string", "enum": ["voice", "music", "sfx"], "description": "default voice"}, "start": {"type": "number", "description": "seconds on the timeline (default 0)"}, "gainDB": {"type": "number"}, "name": {"type": "string"}, "align": {"type": "boolean", "description": "voice: time the transcript's words to it (default true)"}, "replace": {"type": "boolean", "description": "voice: take the place of the narration already in the film (default true; false keeps both)"}, "language": {"type": "string"}, "model": {"type": "string", "description": "Whisper model for align (default base)"}, "sayAs": {"type": "object", "description": "voice: {written: reading} for words it was told to say otherwise (align_transcript)"}, "heard": {"type": "string", "description": "voice: the file check-voice --heard-out wrote for this recording; its words are timed from it and Whisper does not run again"}, "bpm": {"type": "number", "description": "music: the tempo it was made at, when known; the beat is measured within 2 BPM of it (without it, between 60 and 180)"}, "firstBeat": {"type": "number", "description": "music: seconds into the file of the first beat; with bpm, both are taken as told instead of measured"}, "fadeIn": {"type": "number", "description": "music: seconds (default 0.3)"}, "fadeOut": {"type": "number", "description": "music: seconds, at the end of the film (default 1.8)"}, "replace": {"type": "boolean", "description": "voice and music: false keeps the one already there (default true)"}}"#,
         "import_video" => r#"{"file": {"type": "string", "description": "a local video file (mp4, mov, webm…)"}, "name": {"type": "string"}, "fps": {"type": "number", "description": "frames kept per second (default 24)"}, "width": {"type": "number", "description": "frame width in px (default 1080)"}, "start": {"type": "number", "description": "seconds into the file (default 0)"}, "duration": {"type": "number", "description": "seconds to keep (default: to the end, at most 20)"}}"#,
         "render_video" => r#"{"wait": {"type": "boolean", "description": "block until the MP4 is written instead of returning a task"}, "format": {"type": "string", "enum": ["9:16", "16:9", "1:1", "4:5"], "description": "render the film in another frame shape: each component's formats override applies; the MP4 is <name>-16x9.mp4 etc."}}"#,
         "start_from_template" => r#"{"template": {"type": "string", "enum": ["explainer-short", "news-short", "deep-dive"]}, "sections": {"type": "array", "description": "the narration, beat by beat", "items": {"type": "object", "properties": {"beat": {"type": "string"}, "text": {"type": "string"}, "title": {"type": "string", "description": "the chapter's name (a deep-dive chapter's question)"}}, "required": ["beat", "text"]}}, "language": {"type": "string", "description": "e.g. tr, en"}}"#,
         "open_project" => r#"{"path": {"type": "string", "description": "a bundle folder, absolute or next to the open project"}, "create": {"type": "boolean", "description": "make a blank project there when there is none"}, "format": {"type": "string", "enum": ["9:16", "16:9"], "description": "for create (default 9:16)"}}"#,
         "get_task" => r#"{"taskId": {"type": "string"}, "waitSeconds": {"type": "number", "description": "wait up to this long (≤ 60) for it to finish"}}"#,
-        "align_transcript" => r#"{"assetId": {"type": "string", "description": "default: the audio on the Voice track"}, "language": {"type": "string", "description": "default: the transcript's language"}, "model": {"type": "string", "description": "Whisper model: tiny | base | small | medium | large-v3 (default base)"}, "words": {"type": "array", "description": "heard words [{text, start, end}] (seconds on the timeline) from another recognizer, instead of running Whisper", "items": {"type": "object"}}, "sayAs": {"type": "object", "description": "{written: reading} for words the voice was told to say otherwise, e.g. {\"ChatGPT\": \"Çet Ci Pi Ti\"}"}}"#,
+        "align_transcript" => r#"{"assetId": {"type": "string", "description": "default: the audio on the Voice track"}, "language": {"type": "string", "description": "default: the transcript's language"}, "model": {"type": "string", "description": "Whisper model: tiny | base | small | medium | large-v3 (default base)"}, "words": {"type": "array", "description": "heard words [{text, start, end}] (seconds on the timeline) from another recognizer, instead of running Whisper", "items": {"type": "object"}}, "sayAs": {"type": "object", "description": "{written: reading} for words the voice was told to say otherwise, e.g. {\"ChatGPT\": \"Çet Ci Pi Ti\"}"}, "heard": {"type": "string", "description": "a file of heard words [{text, start, end}], as check-voice --heard-out writes it, instead of running Whisper again"}}"#,
         _ => "{}",
     }
 }
@@ -220,7 +220,7 @@ const TOOLS: &[ToolSpec] = &[
     ToolSpec { name: "import_image", description: "Bring a picture into the project: page (an http(s) URL — a screenshot of the real page, width? x height? CSS px at scale? 2, full? for the whole page), url (an image URL) or file (a local image). Saved under media/ in the project; returns src (e.g. media/home.png) for imageOverlay {src} or, in a code overlay, sw.image(ctx, params.image, x, y, w, h, {radius, fit, focus, zoom})." },
     ToolSpec { name: "import_audio", description: "Bring a recorded or generated sound into the film: file (any format ffmpeg reads; it is converted to 48 kHz WAV, music keeping its stereo, and kept as a file under the project's media/, so project.json stays small), role voice | music | sfx (default voice), start? seconds, gainDB?, name?. A voice becomes the transcript's audio and, unless align is false, its words are timed to it (align_transcript); the film is lengthened to fit. Music takes the place of the music there (replace: false keeps both), runs to the end of the film and fades out (fadeIn 0.3 s, fadeOut 1.8 s unless given), and its beat is measured from the recording so snap_cuts_to_beats and set_scenes can cut on it: bpm (the tempo it was made at, when known) narrows the search, bpm with firstBeat is taken as told. Returns assetId, eventId, durationSeconds, the alignment (voice) or bpm, firstBeat, beatClarity and fullUntilSeconds (music: where it ends or fades for good — it should outlast the voice). A new voice takes the place of the narration already in the film, whose embedded audio leaves the project (replace: false keeps both)." },
     ToolSpec { name: "import_video", description: "Bring footage into the film (an AI-generated clip, B-roll): file (any format ffmpeg reads), fps? (default 24), width? (default 1080), start? / duration? seconds (at most 20 s are kept). The clip is written as still frames under media/<name>/ and played frame by frame by the videoClip component (deterministic in renders, embedded on export). Returns frames (the src list), fps, durationSeconds, width, height, and the add_component call to place it." },
-    ToolSpec { name: "align_transcript", description: "Time the transcript's words to their audio: Whisper (the local `whisper` command, model? default base, language? default the transcript's) hears the voice, and its words — misspelled, split or merged as they may be — are aligned letter by letter onto the words you wrote, so captions and word anchors land on the voice. Or pass words [{text, start, end}] from another recognizer. sayAs {written: reading} gives words the voice was told to say otherwise (ChatGPT read as Çet Ci Pi Ti), so they match as said. Returns coverage (share of letters paired), interpolatedWords and differences [{wordId, at, written, said?, heard, agreement, distance}]: every word heard otherwise than written — the voice misread it or the recognizer misheard it (numbers said as words come back as digits); listen to those, and re-record the lines that are really wrong." },
+    ToolSpec { name: "align_transcript", description: "Time the transcript's words to their audio: Whisper (the local `whisper` command, model? default base, language? default the transcript's) hears the voice, and its words — misspelled, split or merged as they may be — are aligned letter by letter onto the words you wrote, so captions and word anchors land on the voice. Or pass words [{text, start, end}] from another recognizer, or heard: the file check-voice --heard-out wrote when it heard this recording (import_audio takes heard too), so one recording is recognized once. sayAs {written: reading} gives words the voice was told to say otherwise (ChatGPT read as Çet Ci Pi Ti), so they match as said. Returns coverage (share of letters paired), interpolatedWords and differences [{wordId, at, written, said?, heard, agreement, distance}]: every word heard otherwise than written — the voice misread it or the recognizer misheard it (numbers said as words come back as digits); listen to those, and re-record the lines that are really wrong." },
     ToolSpec { name: "undo", description: "One undo step; expectLabel? refuses unless the step has this label." },
     ToolSpec { name: "redo", description: "One redo step." },
 ];
@@ -1927,7 +1927,7 @@ fn import_audio(doc: &mut Document, base: Option<&std::path::Path>, args: &Value
     if role == "voice" && has_words && args.get("align").and_then(Value::as_bool).unwrap_or(true) {
         let mut a = Value::obj();
         a.set("assetId", Value::str(&asset_id));
-        for k in ["language", "model", "sayAs"] {
+        for k in ["language", "model", "sayAs", "words", "heard"] {
             if let Some(v) = args.get(k) {
                 a.set(k, v.clone());
             }
@@ -2049,13 +2049,22 @@ fn align_transcript(doc: &mut Document, base: Option<&std::path::Path>, args: &V
     if script.is_empty() {
         return Err(bad("transcript", "the project has no transcript words to time (author_transcript first)"));
     }
-    let (heard, recognizer) = if let Some(given) = args.get("words").and_then(Value::as_array) {
+    // Words already heard: given in the call, or in the file check-voice wrote
+    // when it heard this recording, so the same voice is not recognized twice.
+    let from_file = match args.get("heard").and_then(Value::as_str) {
+        Some(path) => {
+            let text = std::fs::read_to_string(path).map_err(|e| bad("heard", format!("cannot read {path}: {e}")))?;
+            Some(Value::parse(&text).map_err(|e| bad("heard", format!("{path}: {e}")))?)
+        }
+        None => None,
+    };
+    let (heard, recognizer) = if let Some(given) = from_file.as_ref().or_else(|| args.get("words")).and_then(Value::as_array) {
         let heard: Vec<crate::align::Heard> = given
             .iter()
             .filter_map(|w| Some((w.get("text").and_then(Value::as_str)?.to_string(), arg_f64(w, "start")?, arg_f64(w, "end")?)))
             .collect();
         if heard.is_empty() {
-            return Err(bad("words", "no {text, start, end} items"));
+            return Err(bad(if from_file.is_some() { "heard" } else { "words" }, "no {text, start, end} items"));
         }
         (heard, "given".to_string())
     } else {
@@ -2374,6 +2383,34 @@ mod tests {
         assert_eq!(diffs.len(), 1, "{diffs:?}");
         assert_eq!(diffs[0].get("written").and_then(Value::as_str), Some("token"));
         assert_eq!(diffs[0].get("heard").and_then(Value::as_str), Some("tokun"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_audio_times_words_from_the_file_check_voice_wrote() {
+        // check-voice heard the take already; importing it must not run Whisper
+        // again (three recognitions of one recording locked a 16 GB machine).
+        let (server, dir) = authored("Bunlara token deniyor.");
+        let samples: Vec<f32> = (0..72_000).map(|i| (i as f32 * 0.03).sin() * 0.3).collect();
+        let wav_path = dir.join("ses.wav");
+        std::fs::write(&wav_path, crate::tts::wav::wav_bytes(&samples, 24_000)).unwrap();
+        let heard = dir.join("duyulan.json");
+        std::fs::write(&heard, r#"[{"text":"Bunlara","start":0.6,"end":1.1},{"text":"tokun","start":1.2,"end":1.6},{"text":"deniyor.","start":1.7,"end":2.3}]"#).unwrap();
+        let mut doc = server.document.lock().unwrap();
+        let mut a = Value::obj();
+        a.set("file", Value::str(wav_path.to_str().unwrap()));
+        a.set("heard", Value::str(heard.to_str().unwrap()));
+        let r = call_tool(&server, &mut doc, "import_audio", &a).unwrap();
+        let al = r.get("alignment").unwrap();
+        assert_eq!(al.get("recognizer").and_then(Value::as_str), Some("given"), "{r}");
+        assert_eq!(al.get("differenceCount").and_then(Value::as_i64), Some(1), "{r}");
+        let t = reads::get_transcript(doc.project(), &Value::obj()).unwrap();
+        let text = t.get("transcript").and_then(Value::as_str).unwrap().to_string();
+        assert!(text.contains("1.200") && text.contains("1.700"), "{text}");
+        // A file that is not there is said, not silently replaced by Whisper.
+        a.set("heard", Value::str(dir.join("yok.json").to_str().unwrap()));
+        let r = call_tool(&server, &mut doc, "import_audio", &a).unwrap();
+        assert!(r.get("alignment").and_then(|al| al.get("error")).and_then(Value::as_str).unwrap_or("").contains("cannot read"), "{r}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
