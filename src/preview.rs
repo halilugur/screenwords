@@ -366,6 +366,49 @@ pub fn sparse_notes(frames: &[Value]) -> Vec<String> {
         .collect()
 }
 
+/// How long a Short may hold one picture before something new must arrive
+/// (Halil, 4 Dec 2026: professional Shorts change what is on screen every
+/// 2-3 s; a held frame is where viewers swipe away).
+const STILL_SECONDS: f64 = 4.0;
+/// Two frames whose looks differ by less than this (mean brightness change
+/// per grid cell, 0-255) show the same picture: a slow camera drift or the
+/// captions changing does not reach it, a new element or a cut does.
+const STILL_DIFF: f64 = 3.0;
+
+/// Stretches of the film where the picture does not change for
+/// [`STILL_SECONDS`] or more, measured from frames sampled at most a second
+/// apart (sparser samples cannot tell).
+pub fn still_notes(frames: &[Value]) -> Vec<String> {
+    let looks: Vec<(f64, Vec<f64>)> = frames
+        .iter()
+        .filter_map(|f| {
+            let t = f.get("time").and_then(Value::as_f64)?;
+            let look = f.get("look").and_then(Value::as_array)?.iter().filter_map(Value::as_f64).collect::<Vec<_>>();
+            (!look.is_empty()).then_some((t, look))
+        })
+        .collect();
+    let same = |a: &[f64], b: &[f64]| {
+        a.len() == b.len() && a.iter().zip(b).map(|(x, y)| (x - y).abs()).sum::<f64>() / (a.len() as f64) < STILL_DIFF
+    };
+    let mut notes = Vec::new();
+    let mut run_start = 0;
+    for i in 1..=looks.len() {
+        let held = i < looks.len() && looks[i].0 - looks[i - 1].0 <= 1.05 && same(&looks[i].1, &looks[i - 1].1);
+        if held {
+            continue;
+        }
+        let (from, to) = (looks[run_start].0, looks[i - 1].0);
+        if to - from >= STILL_SECONDS {
+            notes.push(format!(
+                "nothing new on screen from {from}s to {to}s ({:.1} s): bring something in on a word inside it (a new element, a number, a cut or a camera move)",
+                to - from
+            ));
+        }
+        run_start = i;
+    }
+    notes
+}
+
 static PREVIEW_BUSY: AtomicBool = AtomicBool::new(false);
 
 /// `preview_frames {times?, scale?}`: PNGs of the given moments (or of every
@@ -456,9 +499,10 @@ pub fn preview_frames(project: &crate::project::Project, base: &Path, args: &Val
         r.set("problems", Value::Array(problems.iter().map(|p| Value::str(p)).collect()));
         r.set("overlaps", Value::Array(overlaps.iter().map(|p| Value::str(p)).collect()));
         r.set("sparse", Value::Array(sparse_notes(&frames).iter().map(|p| Value::str(p)).collect()));
+        r.set("still", Value::Array(still_notes(&frames).iter().map(|p| Value::str(p)).collect()));
         r.set(
             "next",
-            Value::str("Open the sheet image and look at it: the boxes catch what leaves the frame and sparse catches bare frames, not what looks dull or crowded. box is {x, y, w, h} in 0-1 of the frame, measured from the pixels the component painted; elements (with elements: true) are an HTML scene's pieces in its own 1080-wide pixels."),
+            Value::str("Open the sheet image and look at it: the boxes catch what leaves the frame sparse catches bare frames and still catches stretches of 4 s or more where the picture does not change (sample at most 1 s apart for it), not what looks dull or crowded. box is {x, y, w, h} in 0-1 of the frame, measured from the pixels the component painted; elements (with elements: true) are an HTML scene's pieces in its own 1080-wide pixels."),
         );
         Ok(r)
     })();
@@ -891,6 +935,27 @@ mod tests {
         assert!(wide[0].contains("5% of the width past the left edge"), "{wide:?}");
         // The drawing only just started: blank is its entrance, not a fault.
         assert!(!problems.iter().any(|p| p.contains("cmp_c) painted nothing")), "{problems:?}");
+    }
+
+    #[test]
+    fn a_held_picture_is_flagged_and_a_changing_one_is_not() {
+        let frame = |t: f64, level: f64| {
+            let mut f = Value::obj();
+            f.set("time", Value::from_f64(t));
+            f.set("look", Value::Array((0..40).map(|i| Value::from_f64(level + (i % 3) as f64)).collect()));
+            f
+        };
+        // 2-7 s: the same picture, drifting by a point (a slow camera move); a cut at 8 s.
+        let held: Vec<Value> = (0..10).map(|t| frame(t as f64, if t < 2 { 40.0 } else if t < 8 { 120.0 + t as f64 * 0.5 } else { 200.0 })).collect();
+        let notes = still_notes(&held);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("from 2s to 7s"), "{notes:?}");
+        // Something new every two seconds: nothing to say.
+        let lively: Vec<Value> = (0..10).map(|t| frame(t as f64, (t / 2) as f64 * 30.0)).collect();
+        assert!(still_notes(&lively).is_empty());
+        // Samples further apart than a second cannot tell a held picture.
+        let sparse: Vec<Value> = (0..5).map(|t| frame(t as f64 * 3.0, 100.0)).collect();
+        assert!(still_notes(&sparse).is_empty());
     }
 
     #[test]

@@ -18,7 +18,10 @@
  *
  *   { width, height, duration, sheet, frames: [{ time, path, components:
  *     [{ id, componentId, box: {x, y, w, h} | null, cover, start, end,
- *        bleed, settled?: {x, y, w, h}, error? }], detail }] }
+ *        bleed, settled?: {x, y, w, h}, error? }], detail, look }] }
+ *
+ * look is a coarse brightness grid of the frame without the caption strip,
+ * so two frames can be told apart (still_notes in preview.rs).
  *
  * detail is the share of the captured frame that has anything on it (HTML
  * scenes included): the frame is cut into a grid and a cell counts as empty
@@ -39,7 +42,7 @@
  *
  * Requires Chrome (CHROME_PATH overrides it).
  */
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openStage, freePort } from './stage-page.mjs';
@@ -288,6 +291,36 @@ const PAGE_DETAIL = `(async png => {
   } catch (e) { return null; }
 })`;
 
+/* In the page: the frame's look, a coarse grid of brightness (27 cells wide)
+   over the part the phone shows, the caption strip left out because it
+   changes with every word. Two frames whose looks match are the same picture
+   to a viewer: a run of them is a stretch where nothing new arrives. */
+const PAGE_LOOK = `(async png => {
+  try {
+    const src = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob());
+    const short = Math.abs(src.height / src.width - 16 / 9) < 0.01;
+    const [vx, vy, vw, vh] = short ? [120 / 1080 * src.width, 230 / 1920 * src.height, 840 / 1080 * src.width, 1170 / 1920 * src.height] : [0, 0, src.width, src.height];
+    const [cy0, cy1] = short ? [1130 / 1920 * src.height, 1350 / 1920 * src.height] : [0.78 * src.height, src.height];
+    const GW = 27, GH = Math.max(1, Math.round(27 * vh / vw)), CS = 4;
+    const c = new OffscreenCanvas(GW * CS, GH * CS), o = c.getContext('2d', { willReadFrequently: true });
+    o.drawImage(src, vx, vy, vw, vh, 0, 0, GW * CS, GH * CS);
+    const px = o.getImageData(0, 0, GW * CS, GH * CS).data, look = [];
+    for (let gy = 0; gy < GH; gy++) {
+      const y = vy + (gy + 0.5) * vh / GH;
+      if (y >= cy0 && y <= cy1) continue;
+      for (let gx = 0; gx < GW; gx++) {
+        let s = 0, n = 0;
+        for (let yy = gy * CS; yy < (gy + 1) * CS; yy++) for (let x = gx * CS; x < (gx + 1) * CS; x++) {
+          const i = (yy * GW * CS + x) * 4;
+          s += 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]; n++;
+        }
+        look.push(Math.round(s / n));
+      }
+    }
+    return look;
+  } catch (e) { return null; }
+})`;
+
 /* In the page: the captured frames side by side, each under its time. */
 const PAGE_SHEET = `(async shots => {
   const imgs = await Promise.all(shots.map(async s => createImageBitmap(await (await fetch('data:image/png;base64,' + s.png)).blob())));
@@ -325,6 +358,7 @@ try {
     const components = JSON.parse(await page.evaluate(`JSON.stringify(__measure(${at.toFixed(5)}, ${withElements}))`));
     const shot = await page.send('Page.captureScreenshot', { format: 'png', clip });
     const detail = await page.evaluate(`(${PAGE_DETAIL})(${JSON.stringify(shot.data)})`);
+    const look = await page.evaluate(`(${PAGE_LOOK})(${JSON.stringify(shot.data)})`);
     const file = join(outDir, `${name}-${String(Math.round(at * 1000)).padStart(6, '0')}.png`);
     writeFileSync(file, Buffer.from(shot.data, 'base64'));
     /* The same components SETTLE_S later: a spring's overshoot, a pop-in or
@@ -343,14 +377,15 @@ try {
         if (row.crossed && s && row.end - later > 0.02) row.crossed = row.crossed.filter(c => (s.crossed || []).some(d => d.key === c.key));
       }
     }
-    frames.push({ time: Math.round(at * 1000) / 1000, path: file, components, detail });
+    frames.push({ time: Math.round(at * 1000) / 1000, path: file, components, detail, look });
     shots.push({ png: shot.data, label: at.toFixed(2) + ' s' });
   }
   const sheetData = await page.evaluate(`(${PAGE_SHEET})(${JSON.stringify(shots)})`);
   const sheet = join(outDir, `${name}-sheet.png`);
   writeFileSync(sheet, Buffer.from(sheetData, 'base64'));
   page.ws.close();
-  console.log(JSON.stringify({ width: info.width, height: info.height, duration: info.duration, sheet, frames }));
+  /* written synchronously: process.exit below would cut an asynchronous write to a pipe at 64 KB */
+  writeSync(1, JSON.stringify({ width: info.width, height: info.height, duration: info.duration, sheet, frames }) + '\n');
   cleanup();
   process.exit(0);
 } catch (e) {
