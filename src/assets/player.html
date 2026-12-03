@@ -665,6 +665,9 @@ function draw() {
       kin.style.setProperty('--kw-active-color', swSceneCaptionColor(comps, t) || activeColor);
       const tones = swCaptionTones(swSceneCaptionColor(comps, t));
       if (tones) kin.style.setProperty('--kw-base-color', tones.base); else kin.style.removeProperty('--kw-base-color');
+  /* On the scene's own band the letters' outline takes the band's colour, so it melts into it
+     instead of drawing a dark ring around every word (4 Dec 2026). */
+  if (tones) kin.style.setProperty('--vid-stroke', tones.band); else kin.style.removeProperty('--vid-stroke');
     }
   }
 

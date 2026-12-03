@@ -715,6 +715,7 @@ mod tests {
         assert!(z(player, "#kinetic") > 1, "player captions over the scene layer");
         assert!(z(editor, "#editor-zoomer") > 1, "editor captions over the scene layer");
         assert!(editor.contains("kinP.width"), "the editor narrows the captions like the player");
+        assert!(!editor.contains("overflow: clip; }") || !editor[editor.find(".stage-frame {").unwrap()..].split('}').next().unwrap().contains("border: 1px"), "no border around the editor's picture");
         // Each scene may tint the spoken word from its own palette, in both pages.
         assert!(COMPONENTS.contains("function swSceneCaptionColor(comps, time)"));
         assert!(player.contains("swSceneCaptionColor(comps, t)") && editor.contains("swSceneCaptionColor(flatComponents, t)"));
@@ -723,6 +724,7 @@ mod tests {
         assert!(COMPONENTS.contains("function swCaptionTones(hex)") && COMPONENTS.contains("--caption-band"));
         for page in [player, editor] {
             assert!(page.contains("--kw-base-color") && page.contains("swCaptionTones("), "both pages tint the caption words");
+            assert!(page.contains("kin.style.setProperty('--vid-stroke', tones.band)"), "the outline melts into the scene's band");
         }
         // The spoken word grows past its line; the caption box must not cut it.
         let rule = |page: &str, sel: &str| { let r = &page[page.find(&format!("{sel} {{")).unwrap()..]; r[..r.find('}').unwrap()].to_string() };
