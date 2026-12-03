@@ -41,6 +41,20 @@ const SW_HTML_THEME = [['paper', '--paper'], ['ink', '--ink'], ['accent', '--acc
 let swHtmlFrame = '';
 function swHtmlKey() { return swHtmlFrame; }
 
+/* The colour the spoken caption word takes while a scene is on show: the topmost
+   active HTML scene's `params.captionColor`, so the captions follow each scene's
+   palette (Halil, 4 Dec 2026: "caption rengini içeriğe uydurmamız gerekiyor").
+   null when no active scene sets one (the caption component's own colour stays). */
+function swSceneCaptionColor(comps, time) {
+  let best = null;
+  for (const c of comps || []) {
+    if (!c.componentId || c.componentId.indexOf(SW_HTML_PREFIX) !== 0 || time < c.start || time > c.end) continue;
+    if (!c.params || !c.params.captionColor) continue;
+    if (!best || (Number(c.zIndex) || 0) >= (Number(best.zIndex) || 0)) best = c;
+  }
+  return best ? String(best.params.captionColor) : null;
+}
+
 /* Lays out and seeks every HTML scene active at `time`. `canvas` is the
    stage canvas; the scenes sit directly over it, under the page's captions.
    env: { words, theme }. */

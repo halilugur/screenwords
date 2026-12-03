@@ -184,6 +184,7 @@ fn route(ui: &Ui, request: &Request) -> Response {
                     .collect();
                 let mut r = Value::obj();
                 r.set("words", Value::Array(words));
+                r.set("lang", Value::str(crate::render::spoken_lang(p)));
                 r.to_string_pretty(false)
             };
             Response::json(200, body)

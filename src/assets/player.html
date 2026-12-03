@@ -658,6 +658,14 @@ function draw() {
     }
   }
 
+  /* The spoken word takes the active scene's caption colour, unless a speaker colour rules it */
+  {
+    const spkNow = activePhrase && activePhrase.words[0].speaker;
+    if (!(spkNow && kinP.speakerColors && kinP.speakerColors[spkNow])) {
+      kin.style.setProperty('--kw-active-color', swSceneCaptionColor(comps, t) || activeColor);
+    }
+  }
+
   /* Swap kinetic phrase if changed */
   if (pIdx !== curPhraseIdx) {
     curPhraseIdx = pIdx;

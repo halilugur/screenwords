@@ -18,6 +18,16 @@ pub fn render_data(p: &Project) -> Value {
 /// How long the film runs: its set length, or a second past the last word
 /// when it has none, and never shorter than the speech or than the last
 /// visible component.
+/// The spoken language: the pages' text (CSS uppercase above all, where Turkish i must become İ) follows it.
+pub fn spoken_lang(p: &Project) -> &str {
+    p.transcripts()
+        .first()
+        .and_then(|t| t.get("language"))
+        .and_then(Value::as_str)
+        .filter(|l| !l.is_empty() && l.len() <= 12 && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        .unwrap_or("en")
+}
+
 pub fn film_duration(p: &Project) -> f64 {
     let speech_end = p.words().iter().map(|w| w.end().seconds()).fold(0.0_f64, f64::max);
     let visual_end = p
@@ -237,19 +247,7 @@ pub fn render_data_in(p: &Project, base: Option<&Path>) -> Value {
         .or_else(|| Value::parse(crate::theme::DEFAULT).ok())
         .unwrap_or_else(Value::obj);
     r.set("theme", theme);
-    // The spoken language: the player's text (CSS uppercase above all, where
-    // Turkish i must become İ) follows it.
-    r.set(
-        "lang",
-        Value::str(
-            p.transcripts()
-                .first()
-                .and_then(|t| t.get("language"))
-                .and_then(Value::as_str)
-                .filter(|l| !l.is_empty() && l.len() <= 12 && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
-                .unwrap_or("en"),
-        ),
-    );
+    r.set("lang", Value::str(spoken_lang(p)));
     r.set(
         "cast",
         p.root.get("settings").and_then(|st| st.get("cast")).cloned().unwrap_or_else(Value::obj),
@@ -717,6 +715,10 @@ mod tests {
         assert!(z(player, "#kinetic") > 1, "player captions over the scene layer");
         assert!(z(editor, "#editor-zoomer") > 1, "editor captions over the scene layer");
         assert!(editor.contains("kinP.width"), "the editor narrows the captions like the player");
+        // Each scene may tint the spoken word from its own palette, in both pages.
+        assert!(COMPONENTS.contains("function swSceneCaptionColor(comps, time)"));
+        assert!(player.contains("swSceneCaptionColor(comps, t)") && editor.contains("swSceneCaptionColor(flatComponents, t)"));
+        assert!(editor.contains("document.documentElement.lang = w.lang"), "the editor uppercases in the spoken language");
         // The spoken word grows past its line; the caption box must not cut it.
         let rule = |page: &str, sel: &str| { let r = &page[page.find(&format!("{sel} {{")).unwrap()..]; r[..r.find('}').unwrap()].to_string() };
         assert!(!rule(player, "#kinetic").contains("overflow: clip"), "player captions are cut when a word grows");

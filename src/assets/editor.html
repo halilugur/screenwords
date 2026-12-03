@@ -1055,6 +1055,9 @@ function updateStageAndPlayhead() {
     kin.style.removeProperty('--kin-size'); kin.style.removeProperty('--kin-long-size');
   }
 
+  /* The spoken word takes the active scene's caption colour, as in the player */
+  kin.style.setProperty('--kw-active-color', swSceneCaptionColor(flatComponents, t) || activeColor);
+
   if (pIdx !== curPhraseIdx) {
     curPhraseIdx = pIdx;
     kin.innerHTML = '';
@@ -2026,6 +2029,8 @@ async function loadWords() {
   const w = await getJSON('/api/words');
   allWords = w.words || [];
   doc.words = allWords;
+  /* The spoken language, so the captions' uppercase turns Turkish i into İ (as the player does). */
+  document.documentElement.lang = w.lang || 'en';
   /* Keep whatever the user typed in the transcript filter across refreshes. */
   drawWords(($('#wfilter') && $('#wfilter').value) || '');
 

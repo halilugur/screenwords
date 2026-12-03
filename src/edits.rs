@@ -807,6 +807,12 @@ fn set_scenes(root: &mut Value, gen_id: &mut IdGen, fx: &mut SideEffects, args: 
         let mut params = Value::obj();
         params.set("html", Value::str(field("html")?));
         params.set("css", Value::str(&format!("{shared_css}{}", scene.get("css").and_then(Value::as_str).unwrap_or(""))));
+        if let Some(color) = scene.get("captionColor") {
+            if !crate::catalog::is_hex_color(color) {
+                return Err(invalid(format!("scenes[{i}].captionColor"), "a colour as #RRGGBB"));
+            }
+            params.set("captionColor", color.clone());
+        }
         let mut component = Value::obj();
         component.set("componentId", Value::str(&format!("htmlOverlay_{}", field("name")?)));
         component.set("start", cut(scene, scene.get("lead").and_then(Value::as_f64).unwrap_or(0.0)));
@@ -3409,10 +3415,10 @@ mod tests {
             EditOp::new("add_music", Value::parse(r#"{"mood":"drive","seed":42}"#).unwrap()),
             EditOp::new("add_component", Value::parse(r#"{"componentId":"htmlOverlay_old","start":{"seconds":0},"end":{"seconds":2},"params":{"html":"<b>old</b>"}}"#).unwrap()),
         ]).unwrap();
-        let scenes = |lead: &str| EditOp::new("set_scenes", Value::parse(&format!(r#"{{"css":[".s{{","color:red}}"],"scenes":[
+        let scenes = |lead: &str| EditOp::new("set_scenes", Value::parse(&format!(r##"{{"css":[".s{{","color:red}}"],"scenes":[
             {{"name":"a","html":"<b>a</b>"}},
-            {{"name":"b","at":"w6","html":"<b>b</b>","css":"b{{top:0}}","lead":{lead},"z":5}},
-            {{"name":"c","at":"w12","html":"<b>c</b>"}}]}}"#)).unwrap());
+            {{"name":"b","at":"w6","html":"<b>b</b>","css":"b{{top:0}}","lead":{lead},"z":5,"captionColor":"#3ED2E6"}},
+            {{"name":"c","at":"w12","html":"<b>c</b>"}}]}}"##)).unwrap());
         let r = d.apply_edits(None, None, &[scenes("0.4")]).unwrap();
         assert!(r.warnings.iter().any(|w| w.contains("land on the music's beat")), "{:?}", r.warnings);
         let window = |d: &Document, id: &str| {
@@ -3432,6 +3438,9 @@ mod tests {
         assert!((a_end - b_start - 0.4).abs() < 1e-3, "b opens 0.4 s over a, not a whole beat: {b_start}..{a_end}");
         assert!((b_end - c_start).abs() < 1e-6 && (c_end - crate::render::film_duration(d.project())).abs() < 1e-3);
         assert_eq!(b.get("zIndex").and_then(Value::as_i64), Some(5));
+        assert_eq!(b.get("params").and_then(|p| p.get("captionColor")).and_then(Value::as_str), Some("#3ED2E6"), "the scene's caption colour");
+        let bad = EditOp::new("set_scenes", Value::parse(r##"{"scenes":[{"name":"a","html":"<b>a</b>","captionColor":"teal"}]}"##).unwrap());
+        assert!(d.apply_edits(None, None, &[bad]).is_err(), "a caption colour that is not #RRGGBB is refused");
         assert_eq!(b.get("params").and_then(|p| p.get("css")).and_then(Value::as_str), Some(".s{color:red}b{top:0}"));
         // called again, it replaces its own scenes
         d.apply_edits(None, None, &[scenes("0")]).unwrap();
