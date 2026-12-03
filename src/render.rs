@@ -703,6 +703,23 @@ mod tests {
     }
 
     #[test]
+    fn html_scenes_never_cover_the_captions() {
+        // A scene's zIndex orders scenes among themselves; the whole scene layer
+        // sits under the page's captions in the editor as in the player (scenes
+        // with zIndex 3-9 hid the editor's captions, 4 Dec 2026).
+        assert!(COMPONENTS.contains("z-index:1;isolation:isolate;"), "the scene layer is its own stacking context at z 1");
+        let z = |page: &str, sel: &str| -> i64 {
+            let rule = &page[page.find(&format!("{sel} {{")).unwrap_or_else(|| panic!("{sel}"))..];
+            let rule = &rule[..rule.find('}').unwrap()];
+            rule.split("z-index:").nth(1).map(|v| v.trim().trim_end_matches(';').split(';').next().unwrap().trim().parse().unwrap()).unwrap_or(0)
+        };
+        let (player, editor) = (include_str!("assets/player.html"), include_str!("assets/editor.html"));
+        assert!(z(player, "#kinetic") > 1, "player captions over the scene layer");
+        assert!(z(editor, "#editor-zoomer") > 1, "editor captions over the scene layer");
+        assert!(editor.contains("kinP.width"), "the editor narrows the captions like the player");
+    }
+
+    #[test]
     fn every_catalog_component_has_a_shared_renderer() {
         // An id neither registry paints can only produce a blank frame; keep
         // the catalog and the one shared library in lockstep.

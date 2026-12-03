@@ -53,7 +53,10 @@ function swHtmlOverlays(canvas, comps, time, env) {
   if (!layer) {
     layer = document.createElement('div');
     layer.className = 'sw-html-layer';
-    layer.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none;';
+    /* Its own stacking context at the bottom of the page's overlays: a scene's zIndex orders scenes
+       among themselves and never lifts one over the captions, title or chapter laid over the film
+       (scenes with zIndex 3–9 hid the editor's captions, 4 Dec 2026). */
+    layer.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:1;isolation:isolate;';
     canvas.insertAdjacentElement('afterend', layer);
   }
   const words = env.words || [];

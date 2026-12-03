@@ -104,7 +104,7 @@ p { margin: 0; text-wrap: pretty; }
 .stage-frame { --sx: 1; --sy: 1; --wx: 1; position: relative; width: 280px; height: 498px; border: 1px solid var(--rule-2); background: var(--paper-2); overflow: clip; }
 .stage-canvas-layer { position: absolute; inset: 0; }
 #stage-canvas { width: 100%; height: 100%; display: block; }
-#editor-zoomer { position: absolute; inset: 0; transform-origin: 50% 50%; }
+#editor-zoomer { position: absolute; inset: 0; transform-origin: 50% 50%; z-index: 2; } /* over the HTML scene layer (z 1), as in the player */
 
 /* Stage title card */
 /* Same placement as the rendered player: a title card sits in the upper fifth. */
@@ -1040,6 +1040,13 @@ function updateStageAndPlayhead() {
     kin.style.bottom = 'auto'; kin.style.top = (kinP.position.y * 100) + '%'; kin.style.transform = 'translateY(-50%)';
   } else {
     kin.style.bottom = ''; kin.style.top = ''; kin.style.transform = '';
+  }
+  /* width: the share of the frame the captions may use, centred, as in the player */
+  if (typeof kinP.width === 'number' && kinP.width > 0 && kinP.width < 1) {
+    const side = ((1 - kinP.width) / 2 * 100).toFixed(2) + '%';
+    kin.style.left = side; kin.style.right = side;
+  } else {
+    kin.style.left = ''; kin.style.right = '';
   }
   if (typeof kinP.size === 'number' && kinP.size > 0) {
     kin.style.setProperty('--kin-size', (kinP.size * 280 / 1080).toFixed(3) + 'px');
