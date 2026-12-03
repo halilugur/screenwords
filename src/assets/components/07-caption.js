@@ -1,3 +1,53 @@
+/* Spoken captions (player and editor share these).
+   Phrases are cut by how much room they take, not by word count: at most two lines
+   of about SW_CAPTION_LINE letters, so three long Turkish words never stack into three
+   lines over the band (Halil, 4 Dec 2026). A phrase still ends at a full stop, after a
+   comma once it has two words, and never spans two speakers. */
+const SW_CAPTION_LINE = 16;
+function swCaptionLines(texts) {
+  let lines = 0, used = 0;
+  for (const t of texts) {
+    const n = t.trim().length;
+    if (lines && used + 1 + n <= SW_CAPTION_LINE) used += 1 + n;
+    else { lines++; used = n; }
+  }
+  return lines;
+}
+function swCaptionPhrases(words) {
+  const phrases = [];
+  let curr = [];
+  words.forEach((w, i) => {
+    curr.push(w);
+    const txt = w.text.trim();
+    const next = words[i + 1];
+    const nextTxt = next ? next.text.trim() : '';
+    const tooLong = next && swCaptionLines(curr.concat(next).map(x => x.text)) > 2;
+    const shouldBreak = !next || /[.!?:]$/.test(txt) || next.speaker !== w.speaker || tooLong
+      || (txt.endsWith(',') && curr.length >= 2)
+      || (curr.length >= 3 && !/[.!?:]$/.test(nextTxt));
+    if (shouldBreak) {
+      phrases.push({ start: curr[0].start, end: curr[curr.length - 1].end + 0.35, words: curr });
+      curr = [];
+    }
+  });
+  /* A short gap between phrases is bridged so the caption does not blink. */
+  for (let i = 0; i + 1 < phrases.length; i++) {
+    if (phrases[i + 1].start - phrases[i].end < 0.55) phrases[i].end = phrases[i + 1].start;
+  }
+  return phrases;
+}
+/* A word too wide for its line, or a phrase that still wraps to a third line, shrinks
+   the caption by up to 15 % (--kin-fit) instead of spilling out of the band. */
+function swFitCaption(kin) {
+  const spans = [...kin.children].filter(el => !el.classList.contains('kw-speaker'));
+  for (const fit of [1, 0.95, 0.9, 0.85]) {
+    kin.style.setProperty('--kin-fit', fit);
+    const tops = new Set(spans.map(el => el.offsetTop));
+    const wide = spans.some(el => el.offsetWidth > kin.clientWidth);
+    if (tops.size <= 2 && !wide) return;
+  }
+}
+
 /* Third pack: captions and lower thirds (25). */
 function p3Caption(ctx, W, H, el, prog, id, p, GA, col, acc) {
   const a = ecXY(p, W, H, 0.5, 0.86);

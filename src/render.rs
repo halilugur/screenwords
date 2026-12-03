@@ -565,6 +565,35 @@ mod tests {
     }
 
     #[test]
+    fn captions_never_take_more_than_two_lines() {
+        // Three long Turkish words stacked into three lines over the band (4 Dec 2026);
+        // phrases are now cut by length, and both pages shrink a too-wide caption.
+        let (player, editor) = (include_str!("assets/player.html"), include_str!("assets/editor.html"));
+        for page in [player, editor] {
+            assert!(page.contains("swCaptionPhrases(") && page.contains("swFitCaption(kin)") && page.contains("var(--kin-fit, 1)"));
+        }
+        let from = COMPONENTS.find("const SW_CAPTION_LINE").unwrap();
+        let to = COMPONENTS.find("function swFitCaption").unwrap();
+        let script = format!(
+            "{}\nconst ws = 'Şifrelerini internette başkalarının okuyamaması için yapay zekâ kullanılıyor.'.split(' ')\
+             .map((text, i) => ({{ text, start: i, end: i + 0.8 }}));\
+             console.log(JSON.stringify(swCaptionPhrases(ws).map(p => p.words.map(w => w.text))));",
+            &COMPONENTS[from..to]
+        );
+        let out = match std::process::Command::new("node").arg("-e").arg(&script).output() {
+            Ok(out) => out,
+            Err(_) => return,
+        };
+        let got = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(
+            got.trim(),
+            r#"[["Şifrelerini","internette"],["başkalarının","okuyamaması","için"],["yapay","zekâ","kullanılıyor."]]"#,
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[test]
     fn drawing_toolkit_math_checks_pass() {
         // tools/test-draw.mjs runs the vector/figure modules' pure math (path
         // parse, trim, morph, viewBox fit, layout, springs, IK, visemes) in
@@ -671,7 +700,7 @@ mod tests {
         // In a landscape frame the caption type follows the width like every
         // other size (it followed the shorter side: 0.56x, unreadable).
         for (page, name) in [(player, "player"), (editor, "editor")] {
-            assert!(page.contains("var(--kin-size") && page.contains("* var(--wx))"), "the {name} sizes captions by the shorter side");
+            assert!(page.contains("var(--kin-size") && page.contains("* var(--wx) * var(--kin-fit, 1))"), "the {name} sizes captions by the shorter side");
             // the editor's long-phrase rule kept --sx and its captions stayed tiny
             for var in ["var(--kin-size", "var(--kin-long-size", "var(--sb-size"] {
                 for (at, _) in page.match_indices(var) {

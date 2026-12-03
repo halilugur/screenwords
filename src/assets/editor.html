@@ -135,7 +135,7 @@ p { margin: 0; text-wrap: pretty; }
 #editor-kinetic span {
   font-family: var(--font-display);
   font-weight: 900;
-  font-size: calc(var(--kin-size, 24.77px) * var(--wx));
+  font-size: calc(var(--kin-size, 24.77px) * var(--wx) * var(--kin-fit, 1));
   line-height: 1.15;
   letter-spacing: -0.01em;
   text-transform: uppercase;
@@ -149,7 +149,7 @@ p { margin: 0; text-wrap: pretty; }
   padding: 0 1px;
   margin-inline: calc(4px * var(--sx));
 }
-#editor-kinetic.long span { font-size: calc(var(--kin-long-size, 18.71px) * var(--wx)); -webkit-text-stroke: calc(2px * var(--sx)) var(--vid-stroke); }
+#editor-kinetic.long span { font-size: calc(var(--kin-long-size, 18.71px) * var(--wx) * var(--kin-fit, 1)); -webkit-text-stroke: calc(2px * var(--sx)) var(--vid-stroke); }
 #editor-kinetic.long span.now { transform: scale(1.08) translateY(-1px); }
 #editor-kinetic span.said {
   color: var(--vid-dim);
@@ -1083,6 +1083,7 @@ function updateStageAndPlayhead() {
     }
     kin.classList.toggle('long', !!activePhrase && (activePhrase.words.length > 2 ||
       activePhrase.words.reduce((n, w) => n + w.text.length, 0) > 15));
+    swFitCaption(kin);
   }
 
   let activeWord = null;
@@ -2039,47 +2040,8 @@ async function loadWords() {
   /* Keep whatever the user typed in the transcript filter across refreshes. */
   drawWords(($('#wfilter') && $('#wfilter').value) || '');
 
-  /* Pre-calculate high-retention micro-phrase chunks (2-3 words) */
-  phrases = [];
-  if (allWords.length > 0) {
-    let curr = [];
-    allWords.forEach((w, i) => {
-      curr.push(w);
-      const txt = w.text.trim();
-      const isMajor = /[.!?:]$/.test(txt);
-      const isComma = txt.endsWith(',');
-      const isLast = (i === allWords.length - 1);
-
-      let nextIsSoloEnder = false;
-      if (i + 1 < allWords.length) {
-        const nextTxt = allWords[i + 1].text.trim();
-        if (/[.!?:]$/.test(nextTxt)) nextIsSoloEnder = true;
-      }
-
-      const shouldBreak = isMajor
-        || (isComma && curr.length >= 2)
-        || (curr.length >= 3 && !nextIsSoloEnder)
-        || isLast;
-
-      if (shouldBreak) {
-        phrases.push({
-          start: curr[0].start,
-          end: curr[curr.length - 1].end + 0.35,
-          words: [...curr]
-        });
-        curr = [];
-      }
-    });
-
-    for (let i = 0; i < phrases.length; i++) {
-      if (i + 1 < phrases.length) {
-        const nextStart = phrases[i + 1].start;
-        if (nextStart - phrases[i].end < 0.55) {
-          phrases[i].end = nextStart;
-        }
-      }
-    }
-  }
+  /* Phrases: at most two lines each, cut by length, as in the player */
+  phrases = swCaptionPhrases(allWords);
   curPhraseIdx = -1;
 }
 

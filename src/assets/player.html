@@ -89,7 +89,7 @@ button { font: inherit; }
   z-index: 20;
 }
 #kinetic span {
-  font-size: calc(var(--kin-size, 1.88rem) * var(--wx));
+  font-size: calc(var(--kin-size, 1.88rem) * var(--wx) * var(--kin-fit, 1));
   font-family: var(--font-display);
   font-weight: 900;
   line-height: 1.15;
@@ -105,7 +105,7 @@ button { font: inherit; }
   padding: 0 calc(2px * var(--sx));
   margin-inline: calc(4px * var(--sx));
 }
-#kinetic.long span { font-size: calc(var(--kin-long-size, 1.42rem) * var(--wx)); -webkit-text-stroke: calc(3.5px * var(--sx)) var(--vid-stroke); }
+#kinetic.long span { font-size: calc(var(--kin-long-size, 1.42rem) * var(--wx) * var(--kin-fit, 1)); -webkit-text-stroke: calc(3.5px * var(--sx)) var(--vid-stroke); }
 #kinetic.long span.now { transform: scale(1.1) translateY(-2px); }
 #kinetic span.kw-speaker {
   font-size: calc(0.8rem * var(--sx));
@@ -443,51 +443,8 @@ if (typeof kinP.size === 'number' && kinP.size > 0) {
   kin.style.setProperty('--kin-long-size', (kinP.size * 0.755 * 340 / 1080).toFixed(3) + 'px');
 }
 
-/* High-Retention Micro-Phrase Segmentation:
-   Groups words into punchy 2-3 word chunks (max 4 short words).
-   Prevents text clutter, giving that dynamic, high-energy YouTube Shorts rhythm. */
-let phrases = [];
-if (words.length > 0) {
-  let curr = [];
-  words.forEach((w, i) => {
-    curr.push(w);
-    const txt = w.text.trim();
-    const isMajor = /[.!?:]$/.test(txt);
-    const isComma = txt.endsWith(',');
-    const isLast = (i === words.length - 1);
-    /* A phrase never spans two speakers (overlapping lines in a conversation). */
-    const speakerChange = i + 1 < words.length && words[i + 1].speaker !== w.speaker;
-
-    let nextIsSoloEnder = false;
-    if (i + 1 < words.length) {
-      const nextTxt = words[i + 1].text.trim();
-      if (/[.!?:]$/.test(nextTxt)) nextIsSoloEnder = true;
-    }
-
-    const shouldBreak = isMajor || speakerChange
-      || (isComma && curr.length >= 2)
-      || (curr.length >= 3 && !nextIsSoloEnder)
-      || isLast;
-
-    if (shouldBreak) {
-      phrases.push({
-        start: curr[0].start,
-        end: curr[curr.length - 1].end + 0.35,
-        words: [...curr]
-      });
-      curr = [];
-    }
-  });
-
-  for (let i = 0; i < phrases.length; i++) {
-    if (i + 1 < phrases.length) {
-      const nextStart = phrases[i + 1].start;
-      if (nextStart - phrases[i].end < 0.55) {
-        phrases[i].end = nextStart;
-      }
-    }
-  }
-}
+/* Phrases: at most two lines each, cut by length (swCaptionPhrases, shared with the editor). */
+const phrases = swCaptionPhrases(words);
 
 let curPhraseIdx = -1;
 
@@ -706,6 +663,7 @@ function draw() {
     }
     kin.classList.toggle('long', !!activePhrase && (activePhrase.words.length > 2 ||
       activePhrase.words.reduce((n, w) => n + w.text.length, 0) > 15));
+    swFitCaption(kin);
   }
 
   /* Highlight words in active phrase */
