@@ -1654,8 +1654,10 @@ fn find_background(doc: &mut Document, args: &Value) -> Result<Value, EditError>
 /// Chrome): served from a snapshot instead of holding the document lock.
 const READ_ONLY_SLOW_TOOLS: [&str; 3] = ["render_video", "export_html", "preview_frames"];
 
-/// Seconds of silence kept after the narration ends.
-const VOICE_TAIL_S: f64 = 0.5;
+/// Seconds the picture stays after the narration ends: the closing card
+/// holds while the music fades out (its 1.8 s fade ends with the film).
+/// Half a second cut the ending short, a still frame and gone (Halil, 4 Dec 2026).
+const VOICE_TAIL_S: f64 = 2.0;
 
 /// Where the last voice event ends on the timeline, if there is one.
 fn voice_end(root: &Value) -> Option<f64> {
@@ -2440,7 +2442,7 @@ mod tests {
             call_tool(&server, &mut doc, "import_audio", &a).unwrap();
             assert_eq!(voices(&doc), (1, 1), "after {name}");
         }
-        assert!((doc.project().settings().target_duration().unwrap().seconds() - 3.5).abs() < 0.01, "the new voice sets the length");
+        assert!((doc.project().settings().target_duration().unwrap().seconds() - (3.0 + VOICE_TAIL_S)).abs() < 0.01, "the new voice sets the length");
         // removing an audio event drops its asset too
         let mut m = Value::obj();
         m.set("file", Value::str(dir.join("ilk.wav").to_str().unwrap()));
@@ -2594,7 +2596,7 @@ mod tests {
         a.set("align", Value::Bool(false));
         call_tool(&server, &mut doc, "import_audio", &a).unwrap();
         let td = |doc: &Document| doc.project().settings().target_duration().unwrap().seconds();
-        assert!((td(&doc) - 3.5).abs() < 0.01, "voice 3 s + tail: {}", td(&doc));
+        assert!((td(&doc) - 5.0).abs() < 0.01, "voice 3 s + the 2 s closing hold: {}", td(&doc));
         // Music, shorter or longer than the voice, leaves the length alone:
         // a 58 s track under a 52 s narration once made a 58 s film.
         let music: Vec<f32> = (0..24_000 * 6).map(|i| (i as f32 * 0.01).sin() * 0.1).collect();
@@ -2604,7 +2606,7 @@ mod tests {
         m.set("file", Value::str(m_path.to_str().unwrap()));
         m.set("role", Value::str("music"));
         call_tool(&server, &mut doc, "import_audio", &m).unwrap();
-        assert!((td(&doc) - 3.5).abs() < 0.01, "{}", td(&doc));
+        assert!((td(&doc) - 5.0).abs() < 0.01, "{}", td(&doc));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
