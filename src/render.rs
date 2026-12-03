@@ -717,6 +717,10 @@ mod tests {
         assert!(z(player, "#kinetic") > 1, "player captions over the scene layer");
         assert!(z(editor, "#editor-zoomer") > 1, "editor captions over the scene layer");
         assert!(editor.contains("kinP.width"), "the editor narrows the captions like the player");
+        // The spoken word grows past its line; the caption box must not cut it.
+        let rule = |page: &str, sel: &str| { let r = &page[page.find(&format!("{sel} {{")).unwrap()..]; r[..r.find('}').unwrap()].to_string() };
+        assert!(!rule(player, "#kinetic").contains("overflow: clip"), "player captions are cut when a word grows");
+        assert!(!rule(editor, "#editor-kinetic").contains("overflow: clip"), "editor captions are cut when a word grows");
     }
 
     #[test]

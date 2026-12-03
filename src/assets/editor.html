@@ -121,7 +121,7 @@ p { margin: 0; text-wrap: pretty; }
   bottom: calc(34px * var(--sy));
   top: auto;
   max-height: calc(76px * var(--sy));
-  overflow: clip;
+  overflow: visible; /* the spoken word grows; a clipped box cut its top (4 Dec 2026) */
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
