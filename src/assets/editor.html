@@ -139,7 +139,7 @@ p { margin: 0; text-wrap: pretty; }
   line-height: 1.15;
   letter-spacing: -0.01em;
   text-transform: uppercase;
-  color: var(--vid-white);
+  color: var(--kw-base-color, var(--vid-white));
   display: inline-block;
   paint-order: stroke fill;
   -webkit-text-stroke: calc(2.5px * var(--sx)) var(--vid-stroke);
@@ -1057,6 +1057,8 @@ function updateStageAndPlayhead() {
 
   /* The spoken word takes the active scene's caption colour, as in the player */
   kin.style.setProperty('--kw-active-color', swSceneCaptionColor(flatComponents, t) || activeColor);
+  const tones = swCaptionTones(swSceneCaptionColor(flatComponents, t));
+  if (tones) kin.style.setProperty('--kw-base-color', tones.base); else kin.style.removeProperty('--kw-base-color');
 
   if (pIdx !== curPhraseIdx) {
     curPhraseIdx = pIdx;

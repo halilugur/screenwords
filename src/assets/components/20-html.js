@@ -41,6 +41,23 @@ const SW_HTML_THEME = [['paper', '--paper'], ['ink', '--ink'], ['accent', '--acc
 let swHtmlFrame = '';
 function swHtmlKey() { return swHtmlFrame; }
 
+/* A scene's caption tones from its captionColor (#RRGGBB): the spoken word in the colour itself, the other
+   words in a light tint of it and the caption band in a dark shade of it, so the captions read as part of the
+   scene (Halil, 4 Dec 2026: "ikisini birlikte"). The band is the scene's own `.band`, painted with
+   `var(--caption-band, …)`; swHtmlOverlays sets --caption-band, --caption-base and --caption-word on the scene. */
+function swMixHex(hex, toward, share) {
+  const m = /^#?([0-9a-f]{6})/i.exec(String(hex || ''));
+  if (!m) return null;
+  const a = parseInt(m[1], 16), b = parseInt(toward.slice(1), 16);
+  const ch = (v, sh) => (v >> sh) & 255;
+  const mix = sh => Math.round(ch(a, sh) * (1 - share) + ch(b, sh) * share);
+  return '#' + [16, 8, 0].map(sh => mix(sh).toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+function swCaptionTones(hex) {
+  const word = swMixHex(hex, '#000000', 0);
+  return word ? { word, base: swMixHex(hex, '#FFFFFF', 0.72), band: swMixHex(hex, '#000000', 0.8) } : null;
+}
+
 /* The colour the spoken caption word takes while a scene is on show: the topmost
    active HTML scene's `params.captionColor`, so the captions follow each scene's
    palette (Halil, 4 Dec 2026: "caption rengini içeriğe uydurmamız gerekiyor").
@@ -113,6 +130,10 @@ function swHtmlOverlays(canvas, comps, time, env) {
     s.setProperty('--t', local.toFixed(4));
     s.setProperty('--p', Math.min(1, local / dur).toFixed(4));
     for (const [key, name] of SW_HTML_THEME) if (theme[key]) s.setProperty(name, theme[key]);
+    const tones = swCaptionTones(p.captionColor);
+    for (const [k, name] of [['band', '--caption-band'], ['base', '--caption-base'], ['word', '--caption-word']]) {
+      if (tones) s.setProperty(name, tones[k]); else s.removeProperty(name);
+    }
     /* spoken-word gates */
     const root = host.shadowRoot;
     for (const el of root.querySelectorAll('[data-at], [data-until]')) {

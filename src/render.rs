@@ -719,6 +719,11 @@ mod tests {
         assert!(COMPONENTS.contains("function swSceneCaptionColor(comps, time)"));
         assert!(player.contains("swSceneCaptionColor(comps, t)") && editor.contains("swSceneCaptionColor(flatComponents, t)"));
         assert!(editor.contains("document.documentElement.lang = w.lang"), "the editor uppercases in the spoken language");
+        // The other words take a light tint and the scene a dark band shade of the same colour.
+        assert!(COMPONENTS.contains("function swCaptionTones(hex)") && COMPONENTS.contains("--caption-band"));
+        for page in [player, editor] {
+            assert!(page.contains("--kw-base-color") && page.contains("swCaptionTones("), "both pages tint the caption words");
+        }
         // The spoken word grows past its line; the caption box must not cut it.
         let rule = |page: &str, sel: &str| { let r = &page[page.find(&format!("{sel} {{")).unwrap()..]; r[..r.find('}').unwrap()].to_string() };
         assert!(!rule(player, "#kinetic").contains("overflow: clip"), "player captions are cut when a word grows");

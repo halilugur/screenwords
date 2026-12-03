@@ -95,7 +95,7 @@ button { font: inherit; }
   line-height: 1.15;
   letter-spacing: -0.015em;
   text-transform: uppercase;
-  color: var(--vid-white);
+  color: var(--kw-base-color, var(--vid-white));
   display: inline-block;
   paint-order: stroke fill;
   -webkit-text-stroke: calc(4px * var(--sx)) var(--vid-stroke);
@@ -663,6 +663,8 @@ function draw() {
     const spkNow = activePhrase && activePhrase.words[0].speaker;
     if (!(spkNow && kinP.speakerColors && kinP.speakerColors[spkNow])) {
       kin.style.setProperty('--kw-active-color', swSceneCaptionColor(comps, t) || activeColor);
+      const tones = swCaptionTones(swSceneCaptionColor(comps, t));
+      if (tones) kin.style.setProperty('--kw-base-color', tones.base); else kin.style.removeProperty('--kw-base-color');
     }
   }
 
