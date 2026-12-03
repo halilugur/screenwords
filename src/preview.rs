@@ -123,9 +123,10 @@ fn is_placed(s: &Seen) -> bool {
 /// The part of a 9:16 frame a phone shows clear of YouTube's own controls,
 /// in 1080 × 1920 pixels: an iPhone crops about 97 px off each side to fill
 /// its taller screen, the top bar (back, search) covers down to about 230,
-/// the channel name, title and buttons cover from about 1270 down, and the
-/// like / comment column covers the right edge. Measured on a real Short.
-pub const SHORTS_SAFE: [f64; 4] = [120.0, 230.0, 960.0, 1270.0];
+/// the channel name, title and buttons cover from about 1433 down (1400 keeps
+/// a margin), and the like / comment column covers the right edge. Measured on
+/// an iPhone screenshot of a live Short (4 Dec 2026).
+pub const SHORTS_SAFE: [f64; 4] = [120.0, 230.0, 960.0, 1400.0];
 /// Where the like / comment / share column begins: right of this x and below
 /// this y, text sits under the buttons.
 pub const SHORTS_BUTTONS: [f64; 2] = [870.0, 940.0];
