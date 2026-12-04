@@ -10,7 +10,13 @@ import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+/* Chrome where each system installs it: the Mac app, Linux's google-chrome (a server under WSL), Windows' Program Files. */
+const CHROME_DEFAULT = {
+  darwin: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  linux: '/usr/bin/google-chrome',
+  win32: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+}[process.platform] || 'google-chrome';
+export const CHROME = process.env.CHROME_PATH || CHROME_DEFAULT;
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 async function cdpTargets(port) {
