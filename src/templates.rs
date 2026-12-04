@@ -133,7 +133,7 @@ const TEMPLATES: &[Template] = &[
             Beat { id: "hook", repeats: false, rule: "the belief itself as people say it, in quotes, in under 2 s; the viewer's own object on screen", visual: "real", enter: "open on a moving image, no fade-in" },
             Beat { id: "belief", repeats: false, rule: "why people believe it: where it comes from, in one plain sentence", visual: "concept", enter: "push: into the reason" },
             Beat { id: "evidence", repeats: true, rule: "the test or the source that settles it, one piece per section, the source named on screen", visual: "concept", enter: "hard cut on the beat" },
-            Beat { id: "verdict", repeats: false, rule: "one word on screen, MYTH or FACT (or PARTLY), held at least 1.5 s, then the one sentence that is true", visual: "type", enter: "a flash: the verdict" },
+            Beat { id: "verdict", repeats: false, rule: "one stamp on screen, MYTH or FACT (or PARTLY), held at least 1.5 s, while the narration says the result as a natural sentence; never a label word such as Verdict on screen or in speech", visual: "type", enter: "a flash: the verdict" },
             Beat { id: "cta", repeats: false, rule: "one short question the viewer can answer from their own life, held at least 2 s; the brand belongs here", visual: "brand", enter: "hard cut on the beat" },
         ],
         free: false,
