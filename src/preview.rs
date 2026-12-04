@@ -412,12 +412,17 @@ pub fn still_notes(frames: &[Value]) -> Vec<String> {
 /// How long a clip's last frame may stand before it reads as a still: the
 /// footage stops and the picture freezes while the scene goes on (Halil,
 /// 4 Dec 2026: "video sürerken birden duruyor ve resim gibi kalıyor").
-const CLIP_HOLD_S: f64 = 0.25;
+/// The picture leaves footage at least this long before it ends: generated
+/// clips slow to a stop in their last moments, and a cut on the very end
+/// still reads as a pause ("tam video bitmeden önce o ekrandan ayrılmış
+/// olmamız lazım", Halil, 4 Dec 2026).
+const CLIP_LEAVE_S: f64 = 0.4;
 
-/// Footage (`videoClip`, not looping) whose last frame stays on screen after
-/// the clip has played out: until the component ends or the next scene cuts
-/// over it, whichever comes first. The fix is a cut just before the clip ends,
-/// a later start, or a slower `speed`.
+/// Footage (`videoClip`, not looping) still on screen in its last
+/// [`CLIP_LEAVE_S`] or after it has played out: until the component ends or
+/// the next scene cuts over it, whichever comes first. The fix is a cut well
+/// footage long enough for its scene (Halil: no slowing it down, no reshaping
+/// the scene around it).
 pub fn frozen_clip_notes(data: &Value) -> Vec<String> {
     let comps = data.get("components").and_then(Value::as_array).map(|a| a.to_vec()).unwrap_or_default();
     let duration = data.get("duration").and_then(Value::as_f64).unwrap_or(f64::MAX);
@@ -438,23 +443,27 @@ pub fn frozen_clip_notes(data: &Value) -> Vec<String> {
         let start = num(&p, "atSeconds").unwrap_or(start);
         let played = frames as f64 / fps / speed;
         let clip_end = start + played;
-        // A full-frame HTML scene that opens after the footage ends covers it.
+        // A full-frame HTML scene that opens while the footage runs covers it.
         let cut = comps
             .iter()
             .filter(|o| o.get("componentId").and_then(Value::as_str).is_some_and(|id| id.starts_with("htmlOverlay_")))
             .filter_map(|o| num(o, "start"))
-            .filter(|t| *t > clip_end - 0.05 && *t < end)
+            .filter(|t| *t > start + 0.1 && *t < end)
             .fold(end.min(duration), f64::min);
-        let held = cut - clip_end;
-        if held > CLIP_HOLD_S {
+        let late = cut - (clip_end - CLIP_LEAVE_S);
+        if late > 0.0 {
+            let what = if cut > clip_end {
+                format!("its last frame stands still for {:.1} s", cut - clip_end)
+            } else {
+                format!("the cut comes {:.2} s before its end, as it slows to a stop", clip_end - cut)
+            };
             notes.push(format!(
-                "{} ({}) plays out at {:.2}s and its last frame stands still for {:.1} s until {:.2}s: cut to the next scene just before it ends, start it later, or slow it (speed {:.2} fills the time)",
-                "videoClip",
+                "videoClip ({}) plays out at {:.2}s and the picture leaves it at {:.2}s: {what}; the scene needs footage at least {:.1} s long from {:.2}s (make a longer clip; slowing it down or reshaping the scene to fit is not the fix)",
                 c.get("id").and_then(Value::as_str).unwrap_or(""),
                 clip_end,
-                held,
                 cut,
-                (played * speed) / (cut - start)
+                (cut + CLIP_LEAVE_S - start) * speed,
+                start
             ));
         }
     }
@@ -1001,9 +1010,12 @@ mod tests {
             {{"id": "s2", "componentId": "htmlOverlay_kapanis", "start": 37.78, "end": 42.3, "params": {{}}}}]}}"#)).unwrap();
         let notes = frozen_clip_notes(&data(""));
         assert_eq!(notes.len(), 1, "{notes:?}");
-        assert!(notes[0].contains("plays out at 36.71s") && notes[0].contains("until 37.78s") && notes[0].contains("speed 0.81"), "{notes:?}");
-        // Slowed to fill its time, it runs into the cut: nothing to say.
-        assert!(frozen_clip_notes(&data(r#""speed": 0.8,"#)).is_empty());
+        assert!(notes[0].contains("plays out at 36.71s") && notes[0].contains("stands still for 1.1 s") && notes[0].contains("at least 5.9 s long from 32.25s"), "{notes:?}");
+        // Slowed to just reach the cut, it is still on its last moments there.
+        let tight = frozen_clip_notes(&data(r#""speed": 0.8,"#));
+        assert!(tight.len() == 1 && tight[0].contains("as it slows to a stop"), "{tight:?}");
+        // Leaving it 0.6 s before its end: nothing to say.
+        assert!(frozen_clip_notes(&data(r#""speed": 0.7,"#)).is_empty());
         // A looping clip never stops.
         assert!(frozen_clip_notes(&data(r#""loop": true,"#)).is_empty());
     }
