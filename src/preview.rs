@@ -470,6 +470,38 @@ pub fn frozen_clip_notes(data: &Value) -> Vec<String> {
     notes
 }
 
+/// A clip that starts a moment after the scene laid over it: the scene is
+/// open while nothing is under it yet, so the film's bare backdrop shows (the
+/// DoorDash Short, 4 Dec 2026: a grey frame for 0.3 s under "Aldıkları",
+/// whose door clip began 0.296 s after the scene). Starting the footage with
+/// its scene is the fix.
+pub fn late_clip_notes(data: &Value) -> Vec<String> {
+    let comps = data.get("components").and_then(Value::as_array).map(|a| a.to_vec()).unwrap_or_default();
+    let num = |c: &Value, k: &str| c.get(k).and_then(Value::as_f64);
+    let is = |c: &Value, f: &dyn Fn(&str) -> bool| c.get("componentId").and_then(Value::as_str).is_some_and(f);
+    let clips: Vec<&Value> = comps.iter().filter(|c| is(c, &|id| id == "videoClip")).collect();
+    let mut notes = Vec::new();
+    for c in &clips {
+        let Some(start) = num(c, "start") else { continue };
+        for scene in comps.iter().filter(|o| is(o, &|id| id.starts_with("htmlOverlay_"))) {
+            let Some(opens) = num(scene, "start") else { continue };
+            if !(opens < start - 0.02 && opens > start - 1.0) || num(scene, "end").is_some_and(|e| e <= start) {
+                continue;
+            }
+            let covered = clips.iter().any(|o| num(o, "start").is_some_and(|s| s <= opens + 0.02) && num(o, "end").is_some_and(|e| e >= start - 0.02));
+            if !covered {
+                notes.push(format!(
+                    "videoClip ({}) starts at {start:.2}s but the scene over it ({}) opens at {opens:.2}s: for {:.2} s nothing is under the scene and the bare backdrop shows; start the clip with the scene",
+                    c.get("id").and_then(Value::as_str).unwrap_or(""),
+                    scene.get("componentId").and_then(Value::as_str).unwrap_or("").trim_start_matches("htmlOverlay_"),
+                    start - opens
+                ));
+            }
+        }
+    }
+    notes
+}
+
 static PREVIEW_BUSY: AtomicBool = AtomicBool::new(false);
 
 /// `preview_frames {times?, scale?}`: PNGs of the given moments (or of every
@@ -550,6 +582,7 @@ pub fn preview_frames(project: &crate::project::Project, base: &Path, args: &Val
         let frames: Vec<Value> = report.get("frames").and_then(Value::as_array).map(|f| f.to_vec()).unwrap_or_default();
         let (mut problems, overlaps) = layout_notes(&frames);
         problems.extend(frozen_clip_notes(&data));
+        problems.extend(late_clip_notes(&data));
         // A 9:16 film is a Short: what YouTube lays over it hides text there.
         if (height / width - 16.0 / 9.0).abs() < 0.01 {
             problems.extend(shorts_safe_notes(&frames));
@@ -1018,6 +1051,23 @@ mod tests {
         assert!(frozen_clip_notes(&data(r#""speed": 0.7,"#)).is_empty());
         // A looping clip never stops.
         assert!(frozen_clip_notes(&data(r#""loop": true,"#)).is_empty());
+    }
+
+    #[test]
+    fn a_clip_that_starts_after_its_scene_opens_is_flagged() {
+        // The DoorDash Short: "Aldıkları" opens at 15.10 s, the door clip under it at 15.40 s,
+        // and the hook clip before them ended at 8.0 s.
+        let data = |clip_start: f64| Value::parse(&format!(r#"{{"duration": 42.2, "components": [
+            {{"id": "kanca", "componentId": "videoClip", "start": 0, "end": 8.0, "params": {{}}}},
+            {{"id": "kapi", "componentId": "videoClip", "start": {clip_start}, "end": 20.0, "params": {{}}}},
+            {{"id": "s1", "componentId": "htmlOverlay_kaynak", "start": 7.9, "end": 15.1, "params": {{}}}},
+            {{"id": "s2", "componentId": "htmlOverlay_alinanlar", "start": 15.1, "end": 18.6, "params": {{}}}}]}}"#)).unwrap();
+        let notes = late_clip_notes(&data(15.396));
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("(kapi) starts at 15.40s") && notes[0].contains("(alinanlar) opens at 15.10s") && notes[0].contains("for 0.30 s"), "{notes:?}");
+        // Starting with the scene, or before it: nothing to say.
+        assert!(late_clip_notes(&data(15.1)).is_empty());
+        assert!(late_clip_notes(&data(14.8)).is_empty());
     }
 
     #[test]
