@@ -120,6 +120,267 @@ const TEMPLATES: &[Template] = &[
         free: false,
     },
     Template {
+        id: "myth-short",
+        what: "a vertical short that checks a belief people repeat: myth or fact, with the evidence",
+        format: "9:16",
+        length: "30-50 s",
+        energy: "punchy",
+        scene: "1.5-3 s per scene",
+        music: "drive",
+        music_gain: -8.0,
+        burned_captions: Some((60, SHORTS_CAPTION_Y, SHORTS_CAPTION_WIDTH)),
+        beats: &[
+            Beat { id: "hook", repeats: false, rule: "the belief itself as people say it, in quotes, in under 2 s; the viewer's own object on screen", visual: "real", enter: "open on a moving image, no fade-in" },
+            Beat { id: "belief", repeats: false, rule: "why people believe it: where it comes from, in one plain sentence", visual: "concept", enter: "push: into the reason" },
+            Beat { id: "evidence", repeats: true, rule: "the test or the source that settles it, one piece per section, the source named on screen", visual: "concept", enter: "hard cut on the beat" },
+            Beat { id: "verdict", repeats: false, rule: "one word on screen, MYTH or FACT (or PARTLY), held at least 1.5 s, then the one sentence that is true", visual: "type", enter: "a flash: the verdict" },
+            Beat { id: "cta", repeats: false, rule: "one short question the viewer can answer from their own life, held at least 2 s; the brand belongs here", visual: "brand", enter: "hard cut on the beat" },
+        ],
+        free: false,
+    },
+    Template {
+        id: "facts-short",
+        what: "a vertical short of a few quick facts on one subject, one fact every 5-7 s",
+        format: "9:16",
+        length: "25-40 s",
+        energy: "hyper",
+        scene: "one fact per scene, 5-7 s",
+        music: "drive",
+        music_gain: -8.0,
+        burned_captions: Some((60, SHORTS_CAPTION_Y, SHORTS_CAPTION_WIDTH)),
+        beats: &[
+            Beat { id: "hook", repeats: false, rule: "the subject and the promise (how many facts) in under 2 s", visual: "real", enter: "open on a moving image, no fade-in" },
+            Beat { id: "fact", repeats: true, rule: "one fact that stands alone, its number or contrast big on screen; a counter shows which fact this is", visual: "concept", enter: "hard cut on the beat; the counter advances" },
+            Beat { id: "cta", repeats: false, rule: "one short question the viewer can answer from their own life, held at least 2 s; the brand belongs here", visual: "brand", enter: "hard cut on the beat" },
+        ],
+        free: false,
+    },
+    Template {
+        id: "countdown-short",
+        what: "a vertical short that counts down a few items from least to most important",
+        format: "9:16",
+        length: "35-55 s",
+        energy: "punchy",
+        scene: "one item per scene",
+        music: "drive",
+        music_gain: -8.0,
+        burned_captions: Some((60, SHORTS_CAPTION_Y, SHORTS_CAPTION_WIDTH)),
+        beats: &[
+            Beat { id: "hook", repeats: false, rule: "what is at stake for the viewer and how many items, in under 2 s", visual: "real", enter: "open on a moving image, no fade-in" },
+            Beat { id: "item", repeats: true, rule: "one item: its number big, its name, one sentence why; the strongest item comes last", visual: "concept", enter: "hard cut on the beat; the number changes first" },
+            Beat { id: "cta", repeats: false, rule: "one short question the viewer can answer from their own life, held at least 2 s; the brand belongs here", visual: "brand", enter: "hard cut on the beat" },
+        ],
+        free: false,
+    },
+    Template {
+        id: "mistake-short",
+        what: "a vertical short that shows a common mistake and the right way",
+        format: "9:16",
+        length: "30-50 s",
+        energy: "punchy",
+        scene: "1.5-3 s per scene",
+        music: "drive",
+        music_gain: -8.0,
+        burned_captions: Some((60, SHORTS_CAPTION_Y, SHORTS_CAPTION_WIDTH)),
+        beats: &[
+            Beat { id: "hook", repeats: false, rule: "the mistake the viewer is making, in their words, in under 2 s", visual: "real", enter: "open on a moving image, no fade-in" },
+            Beat { id: "mistake", repeats: false, rule: "the mistake shown plainly, crossed out or marked red", visual: "concept", enter: "hard cut" },
+            Beat { id: "fix", repeats: true, rule: "the right way, one step per section, marked green", visual: "concept", enter: "push: from wrong to right" },
+            Beat { id: "why", repeats: false, rule: "why the right way protects the viewer, one sentence with a number if there is one", visual: "concept", enter: "hard cut or a flash" },
+            Beat { id: "cta", repeats: false, rule: "one short question the viewer can answer from their own life, held at least 2 s; the brand belongs here", visual: "brand", enter: "hard cut on the beat" },
+        ],
+        free: false,
+    },
+    Template {
+        id: "steps-short",
+        what: "a vertical short that walks through a task step by step on the real screen",
+        format: "9:16",
+        length: "25-50 s",
+        energy: "punchy",
+        scene: "one step per scene",
+        music: "drive",
+        music_gain: -8.0,
+        burned_captions: Some((60, SHORTS_CAPTION_Y, SHORTS_CAPTION_WIDTH)),
+        beats: &[
+            Beat { id: "hook", repeats: false, rule: "the problem the steps solve, in under 2 s", visual: "real", enter: "open on a moving image, no fade-in" },
+            Beat { id: "step", repeats: true, rule: "one step: a real screenshot of the app or help page inside a drawn phone frame, the tap marked, the step's number and label big", visual: "real", enter: "hard cut on the beat; the number advances" },
+            Beat { id: "result", repeats: false, rule: "what the viewer has once done, shown on the same screen", visual: "real", enter: "push: the result" },
+            Beat { id: "cta", repeats: false, rule: "one short question the viewer can answer from their own life, held at least 2 s; the brand belongs here", visual: "brand", enter: "hard cut on the beat" },
+        ],
+        free: false,
+    },
+    Template {
+        id: "before-after-short",
+        what: "a vertical short that shows a measured change: the result first, then how",
+        format: "9:16",
+        length: "30-50 s",
+        energy: "punchy",
+        scene: "1.5-3 s per scene",
+        music: "drive",
+        music_gain: -8.0,
+        burned_captions: Some((60, SHORTS_CAPTION_Y, SHORTS_CAPTION_WIDTH)),
+        beats: &[
+            Beat { id: "hook", repeats: false, rule: "the after, with its number, in under 2 s", visual: "real", enter: "open on a moving image, no fade-in" },
+            Beat { id: "before", repeats: false, rule: "the starting state with its own number, side by side with the after", visual: "concept", enter: "wipe: back to the start" },
+            Beat { id: "how", repeats: true, rule: "what changed it, one step per section", visual: "concept", enter: "hard cut on the beat" },
+            Beat { id: "difference", repeats: false, rule: "before and after side by side, the change as one big number", visual: "concept", enter: "a flash: the difference" },
+            Beat { id: "cta", repeats: false, rule: "one short question the viewer can answer from their own life, held at least 2 s; the brand belongs here", visual: "brand", enter: "hard cut on the beat" },
+        ],
+        free: false,
+    },
+    Template {
+        id: "versus-short",
+        what: "a vertical short that compares two options on the same points and says who should pick which",
+        format: "9:16",
+        length: "35-55 s",
+        energy: "punchy",
+        scene: "1.5-3 s per scene",
+        music: "drive",
+        music_gain: -8.0,
+        burned_captions: Some((60, SHORTS_CAPTION_Y, SHORTS_CAPTION_WIDTH)),
+        beats: &[
+            Beat { id: "hook", repeats: false, rule: "the choice the viewer faces, both names on screen, in under 2 s", visual: "real", enter: "open on a moving image, no fade-in" },
+            Beat { id: "first", repeats: false, rule: "the first option on its own, its colour and side of the screen kept to the end", visual: "concept", enter: "slide in from its side" },
+            Beat { id: "second", repeats: false, rule: "the second option, on the other side in its own colour", visual: "concept", enter: "slide in from its side" },
+            Beat { id: "point", repeats: true, rule: "one point of comparison per section, both options' answers side by side", visual: "concept", enter: "hard cut on the beat" },
+            Beat { id: "pick", repeats: false, rule: "who should pick which, in one sentence each; no winner for everyone", visual: "type", enter: "a flash: the verdict" },
+            Beat { id: "cta", repeats: false, rule: "one short question the viewer can answer from their own life, held at least 2 s; the brand belongs here", visual: "brand", enter: "hard cut on the beat" },
+        ],
+        free: false,
+    },
+    Template {
+        id: "reply-short",
+        what: "a vertical short that answers one viewer's question from the comments",
+        format: "9:16",
+        length: "25-45 s",
+        energy: "punchy",
+        scene: "1.5-3 s per scene",
+        music: "drive",
+        music_gain: -8.0,
+        burned_captions: Some((60, SHORTS_CAPTION_Y, SHORTS_CAPTION_WIDTH)),
+        beats: &[
+            Beat { id: "hook", repeats: false, rule: "the viewer's comment on screen as a drawn comment card (name shortened), read out, in under 2 s", visual: "type", enter: "open on a moving image, no fade-in" },
+            Beat { id: "answer", repeats: true, rule: "the answer, one point per section, at most three", visual: "concept", enter: "hard cut on the beat" },
+            Beat { id: "cta", repeats: false, rule: "ask for the next question in the comments, held at least 2 s; the brand belongs here", visual: "brand", enter: "hard cut on the beat" },
+        ],
+        free: false,
+    },
+    Template {
+        id: "thread-short",
+        what: "a vertical short told as an exchange of messages, then the lesson",
+        format: "9:16",
+        length: "30-50 s",
+        energy: "punchy",
+        scene: "one message per beat",
+        music: "drive",
+        music_gain: -8.0,
+        burned_captions: Some((60, SHORTS_CAPTION_Y, SHORTS_CAPTION_WIDTH)),
+        beats: &[
+            Beat { id: "hook", repeats: false, rule: "the first message as a drawn chat bubble (the channel's own drawing, never an app's interface), in under 2 s", visual: "concept", enter: "open on a moving image, no fade-in" },
+            Beat { id: "message", repeats: true, rule: "one message per section, alternating sides; the pause between messages is the tension", visual: "concept", enter: "each bubble pops in on its first word" },
+            Beat { id: "turn", repeats: false, rule: "the message that gives it away, marked", visual: "concept", enter: "a flash: the tell" },
+            Beat { id: "lesson", repeats: false, rule: "what to do when this message comes, one sentence", visual: "type", enter: "hard cut" },
+            Beat { id: "cta", repeats: false, rule: "one short question the viewer can answer from their own life, held at least 2 s; the brand belongs here", visual: "brand", enter: "hard cut on the beat" },
+        ],
+        free: false,
+    },
+    Template {
+        id: "pov-short",
+        what: "a vertical short that puts the viewer inside a moment, then shows what to do",
+        format: "9:16",
+        length: "30-50 s",
+        energy: "punchy",
+        scene: "1.5-3 s per scene",
+        music: "drive",
+        music_gain: -8.0,
+        burned_captions: Some((60, SHORTS_CAPTION_Y, SHORTS_CAPTION_WIDTH)),
+        beats: &[
+            Beat { id: "hook", repeats: false, rule: "POV on screen and the moment: place, time, problem, in under 2 s", visual: "real", enter: "open on a moving image, no fade-in" },
+            Beat { id: "detail", repeats: false, rule: "one concrete detail that makes the moment real", visual: "real", enter: "push: closer" },
+            Beat { id: "problem", repeats: false, rule: "what goes wrong if nothing is done", visual: "concept", enter: "hard cut" },
+            Beat { id: "choice", repeats: true, rule: "what the viewer should do, one step per section", visual: "concept", enter: "hard cut on the beat" },
+            Beat { id: "cta", repeats: false, rule: "one short question the viewer can answer from their own life, held at least 2 s; the brand belongs here", visual: "brand", enter: "hard cut on the beat" },
+        ],
+        free: false,
+    },
+    Template {
+        id: "series-short",
+        what: "a vertical short that is one numbered episode of a series, one subject per episode",
+        format: "9:16",
+        length: "40-60 s",
+        energy: "punchy",
+        scene: "1.5-3 s per scene",
+        music: "drive",
+        music_gain: -8.0,
+        burned_captions: Some((60, SHORTS_CAPTION_Y, SHORTS_CAPTION_WIDTH)),
+        beats: &[
+            Beat { id: "hook", repeats: false, rule: "the series mark with the episode number and this episode's question, in under 2 s", visual: "brand", enter: "open on a moving image, no fade-in" },
+            Beat { id: "setup", repeats: false, rule: "what we are talking about, in one plain sentence", visual: "concept", enter: "push: the explanation starts" },
+            Beat { id: "mechanism", repeats: true, rule: "how it works, one step per section", visual: "concept", enter: "hard cut on the beat" },
+            Beat { id: "example", repeats: false, rule: "one case from daily life", visual: "real", enter: "zoom in: into a case" },
+            Beat { id: "next", repeats: false, rule: "the next episode's subject on screen", visual: "type", enter: "dip to the backdrop colour" },
+            Beat { id: "cta", repeats: false, rule: "one short question the viewer can answer from their own life, held at least 2 s; the brand belongs here", visual: "brand", enter: "hard cut on the beat" },
+        ],
+        free: false,
+    },
+    Template {
+        id: "teaser-short",
+        what: "a vertical short that opens a question and sends the viewer to the long video for the answer",
+        format: "9:16",
+        length: "30-50 s",
+        energy: "punchy",
+        scene: "1.5-3 s per scene",
+        music: "drive",
+        music_gain: -8.0,
+        burned_captions: Some((60, SHORTS_CAPTION_Y, SHORTS_CAPTION_WIDTH)),
+        beats: &[
+            Beat { id: "hook", repeats: false, rule: "the most striking moment of the long video, in under 2 s", visual: "real", enter: "open on a moving image, no fade-in" },
+            Beat { id: "setup", repeats: false, rule: "the question the long video answers", visual: "concept", enter: "push" },
+            Beat { id: "tease", repeats: true, rule: "what the long video shows, without the answer", visual: "concept", enter: "hard cut on the beat" },
+            Beat { id: "cta", repeats: false, rule: "the long video's title and a pointer to the related video link, held at least 3 s; the brand belongs here", visual: "brand", enter: "hard cut on the beat" },
+        ],
+        free: false,
+    },
+    Template {
+        id: "story-short",
+        what: "a vertical short that tells one real, sourced event: the peak first, then how it happened",
+        format: "9:16",
+        length: "35-55 s",
+        energy: "punchy",
+        scene: "1.5-3 s per scene",
+        music: "drive",
+        music_gain: -8.0,
+        burned_captions: Some((60, SHORTS_CAPTION_Y, SHORTS_CAPTION_WIDTH)),
+        beats: &[
+            Beat { id: "hook", repeats: false, rule: "the peak of the event (the loss, the number), in under 2 s", visual: "real", enter: "open on a moving image, no fade-in" },
+            Beat { id: "rewind", repeats: false, rule: "back to how it started, with the date and the source on screen", visual: "real", enter: "wipe: back in time" },
+            Beat { id: "tension", repeats: true, rule: "how it unfolded, one turn per section", visual: "concept", enter: "hard cut on the beat" },
+            Beat { id: "resolution", repeats: false, rule: "how it ended and what is known for sure", visual: "concept", enter: "a flash" },
+            Beat { id: "lesson", repeats: false, rule: "what the viewer can do so it does not happen to them", visual: "type", enter: "hard cut" },
+            Beat { id: "cta", repeats: false, rule: "one short question the viewer can answer from their own life, held at least 2 s; the brand belongs here", visual: "brand", enter: "hard cut on the beat" },
+        ],
+        free: false,
+    },
+    Template {
+        id: "claim-short",
+        what: "a vertical short on someone's claim or prediction: who says it, why, and the other side",
+        format: "9:16",
+        length: "35-55 s",
+        energy: "punchy",
+        scene: "1.5-3 s per scene",
+        music: "drive",
+        music_gain: -8.0,
+        burned_captions: Some((60, SHORTS_CAPTION_Y, SHORTS_CAPTION_WIDTH)),
+        beats: &[
+            Beat { id: "hook", repeats: false, rule: "the claim with whose claim it is, both on screen, in under 2 s", visual: "real", enter: "open on a moving image, no fade-in" },
+            Beat { id: "reasons", repeats: true, rule: "the reasons given for it, one per section, still attributed", visual: "concept", enter: "hard cut on the beat" },
+            Beat { id: "counter", repeats: false, rule: "the other side or the caveat, with its source", visual: "concept", enter: "a flash: the other side" },
+            Beat { id: "known", repeats: false, rule: "what is actually known today, one plain sentence", visual: "type", enter: "hard cut" },
+            Beat { id: "cta", repeats: false, rule: "one short question the viewer can answer from their own life, held at least 2 s; the brand belongs here", visual: "brand", enter: "hard cut on the beat" },
+        ],
+        free: false,
+    },
+    Template {
         id: "short-free",
         what: "a vertical short told in the structure its own story needs: sections named and ordered by the writer",
         format: "9:16",
@@ -397,6 +658,30 @@ mod tests {
             assert!(err.message().contains(why), "{json}: {}", err.message());
         }
         let list = start(&mut doc, &Value::obj()).unwrap();
-        assert_eq!(list.get("templates").and_then(Value::as_array).map(|a| a.len()), Some(4), "explainer-short, news-short, deep-dive, short-free");
+        assert_eq!(list.get("templates").and_then(Value::as_array).map(|a| a.len()), Some(TEMPLATES.len()));
+    }
+
+    #[test]
+    fn every_template_opens_on_a_hook_ends_on_a_cta_and_takes_one_section_per_beat() {
+        for (i, t) in TEMPLATES.iter().enumerate() {
+            assert!(TEMPLATES[..i].iter().all(|o| o.id != t.id), "{} is listed twice", t.id);
+            if t.free {
+                continue;
+            }
+            assert_eq!(t.beats.first().map(|b| b.id), Some("hook"), "{}", t.id);
+            assert_eq!(t.beats.last().map(|b| b.id), Some("cta"), "{}", t.id);
+            // One section per beat, a repeating beat twice: what a writer following the beats sends.
+            let mut list = Vec::new();
+            for b in t.beats {
+                for _ in 0..if b.repeats { 2 } else { 1 } {
+                    list.push(format!(r#"{{"beat":"{}","text":"{} words here"}}"#, b.id, b.id));
+                }
+            }
+            let mut doc = Document::new(crate::server::blank_project("t", true));
+            let mut args = Value::parse(&format!("{{\"template\":\"{}\",\"language\":\"tr\"}}", t.id)).unwrap();
+            args.set("sections", Value::parse(&format!("[{}]", list.join(","))).unwrap());
+            let board = start(&mut doc, &args).unwrap_or_else(|e| panic!("{}: {}", t.id, e.message()));
+            assert!(board.get("storyboard").is_some() || board.get("beats").is_some(), "{}: {board:?}", t.id);
+        }
     }
 }
