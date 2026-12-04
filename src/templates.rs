@@ -392,7 +392,7 @@ const TEMPLATES: &[Template] = &[
         burned_captions: Some((60, SHORTS_CAPTION_Y, SHORTS_CAPTION_WIDTH)),
         beats: &[
             Beat { id: "hook", repeats: false, rule: "the challenge in under 2 s: can you tell which one is AI", visual: "real", enter: "open on a moving image, no fade-in" },
-            Beat { id: "round", repeats: true, rule: "one round: the two choices side by side, labelled A and B, a visible 3-second countdown, then the answer marked on the choice", visual: "real", enter: "hard cut on the beat; the answer lands on the beat" },
+            Beat { id: "round", repeats: true, rule: "one round: the two choices side by side, labelled A and B, a visible 3-second countdown, then the answer marked on the choice as an icon badge in its corner (an AI mark on red, a camera on green) and the frame colour, never words over a face", visual: "real", enter: "hard cut on the beat; the answer lands on the beat" },
             Beat { id: "tell", repeats: false, rule: "how to tell next time: the one sign that gave it away, pointed at on the picture", visual: "concept", enter: "zoom in: onto the sign" },
             Beat { id: "cta", repeats: false, rule: "one short question the viewer can answer from their own life, held at least 2 s; the brand belongs here", visual: "brand", enter: "hard cut on the beat" },
         ],
