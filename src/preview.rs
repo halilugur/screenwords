@@ -409,6 +409,58 @@ pub fn still_notes(frames: &[Value]) -> Vec<String> {
     notes
 }
 
+/// How long a clip's last frame may stand before it reads as a still: the
+/// footage stops and the picture freezes while the scene goes on (Halil,
+/// 4 Dec 2026: "video sürerken birden duruyor ve resim gibi kalıyor").
+const CLIP_HOLD_S: f64 = 0.25;
+
+/// Footage (`videoClip`, not looping) whose last frame stays on screen after
+/// the clip has played out: until the component ends or the next scene cuts
+/// over it, whichever comes first. The fix is a cut just before the clip ends,
+/// a later start, or a slower `speed`.
+pub fn frozen_clip_notes(data: &Value) -> Vec<String> {
+    let comps = data.get("components").and_then(Value::as_array).map(|a| a.to_vec()).unwrap_or_default();
+    let duration = data.get("duration").and_then(Value::as_f64).unwrap_or(f64::MAX);
+    let num = |c: &Value, k: &str| c.get(k).and_then(Value::as_f64);
+    let mut notes = Vec::new();
+    for c in comps.iter().filter(|c| c.get("componentId").and_then(Value::as_str) == Some("videoClip")) {
+        let p = c.get("params").cloned().unwrap_or_else(Value::obj);
+        if p.get("loop").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let frames = p.get("frames").and_then(Value::as_array).map(|f| f.len()).unwrap_or(0);
+        if frames == 0 {
+            continue;
+        }
+        let fps = num(&p, "fps").filter(|f| *f > 0.0).unwrap_or(24.0);
+        let speed = num(&p, "speed").filter(|s| *s > 0.0).unwrap_or(1.0);
+        let (Some(start), Some(end)) = (num(c, "start"), num(c, "end")) else { continue };
+        let start = num(&p, "atSeconds").unwrap_or(start);
+        let played = frames as f64 / fps / speed;
+        let clip_end = start + played;
+        // A full-frame HTML scene that opens after the footage ends covers it.
+        let cut = comps
+            .iter()
+            .filter(|o| o.get("componentId").and_then(Value::as_str).is_some_and(|id| id.starts_with("htmlOverlay_")))
+            .filter_map(|o| num(o, "start"))
+            .filter(|t| *t > clip_end - 0.05 && *t < end)
+            .fold(end.min(duration), f64::min);
+        let held = cut - clip_end;
+        if held > CLIP_HOLD_S {
+            notes.push(format!(
+                "{} ({}) plays out at {:.2}s and its last frame stands still for {:.1} s until {:.2}s: cut to the next scene just before it ends, start it later, or slow it (speed {:.2} fills the time)",
+                "videoClip",
+                c.get("id").and_then(Value::as_str).unwrap_or(""),
+                clip_end,
+                held,
+                cut,
+                (played * speed) / (cut - start)
+            ));
+        }
+    }
+    notes
+}
+
 static PREVIEW_BUSY: AtomicBool = AtomicBool::new(false);
 
 /// `preview_frames {times?, scale?}`: PNGs of the given moments (or of every
@@ -488,6 +540,7 @@ pub fn preview_frames(project: &crate::project::Project, base: &Path, args: &Val
             .ok_or_else(|| "the preview tool printed no report".to_string())?;
         let frames: Vec<Value> = report.get("frames").and_then(Value::as_array).map(|f| f.to_vec()).unwrap_or_default();
         let (mut problems, overlaps) = layout_notes(&frames);
+        problems.extend(frozen_clip_notes(&data));
         // A 9:16 film is a Short: what YouTube lays over it hides text there.
         if (height / width - 16.0 / 9.0).abs() < 0.01 {
             problems.extend(shorts_safe_notes(&frames));
@@ -935,6 +988,24 @@ mod tests {
         assert!(wide[0].contains("5% of the width past the left edge"), "{wide:?}");
         // The drawing only just started: blank is its entrance, not a fault.
         assert!(!problems.iter().any(|p| p.contains("cmp_c) painted nothing")), "{problems:?}");
+    }
+
+    #[test]
+    fn a_clip_that_plays_out_before_its_scene_ends_is_flagged() {
+        // The prova's café clip: 107 frames at 24 fps (4.46 s) from 32.25 s,
+        // the component to 38.62 s, the closing scene cutting over it at 37.78 s.
+        let frames = (0..107).map(|i| format!("\"media/k/f{i:05}.jpg\"")).collect::<Vec<_>>().join(",");
+        let data = |speed: &str| Value::parse(&format!(r#"{{"duration": 42.3, "components": [
+            {{"id": "clip", "componentId": "videoClip", "start": 32.25, "end": 38.62, "params": {{"fps": 24, {speed} "frames": [{frames}]}}}},
+            {{"id": "s1", "componentId": "htmlOverlay_sirada", "start": 31.08, "end": 37.78, "params": {{}}}},
+            {{"id": "s2", "componentId": "htmlOverlay_kapanis", "start": 37.78, "end": 42.3, "params": {{}}}}]}}"#)).unwrap();
+        let notes = frozen_clip_notes(&data(""));
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("plays out at 36.71s") && notes[0].contains("until 37.78s") && notes[0].contains("speed 0.81"), "{notes:?}");
+        // Slowed to fill its time, it runs into the cut: nothing to say.
+        assert!(frozen_clip_notes(&data(r#""speed": 0.8,"#)).is_empty());
+        // A looping clip never stops.
+        assert!(frozen_clip_notes(&data(r#""loop": true,"#)).is_empty());
     }
 
     #[test]
