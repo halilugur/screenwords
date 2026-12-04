@@ -46,7 +46,16 @@ struct Template {
     /// from export_subtitles, and its designed scenes stay uncluttered.
     burned_captions: Option<(i64, f64, f64)>,
     beats: &'static [Beat],
+    /// A free structure: the sections are named and ordered by the story itself (no fixed beats); the first is
+    /// the opening and the last the ending. A channel that must not look templated tells each story its own way
+    /// (Halil, 4 Dec 2026: "tamamen herşey özgün olmalı o videoya").
+    free: bool,
 }
+
+/// The roles a free structure's sections take by position.
+const FREE_OPENING: Beat = Beat { id: "opening", repeats: false, rule: "the opening: what changes in the viewer's own life, said and shown in under 2 s; the first frame reads like a thumbnail with the sound off", visual: "real", enter: "open on a moving image, no fade-in or logo" };
+const FREE_MIDDLE: Beat = Beat { id: "part", repeats: true, rule: "one piece of information; the picture changes when the information changes, never on a timer", visual: "concept", enter: "chosen from what the change means" };
+const FREE_ENDING: Beat = Beat { id: "ending", repeats: false, rule: "an ending chosen for this story: a seamless loop back to the opening, a question the viewer can really answer, or the next step", visual: "concept", enter: "chosen from what the ending does" };
 
 const TEMPLATES: &[Template] = &[
     Template {
@@ -68,6 +77,7 @@ const TEMPLATES: &[Template] = &[
             Beat { id: "recap", repeats: false, rule: "the one sentence to remember", visual: "type", enter: "dip to the backdrop colour: a breath" },
             Beat { id: "cta", repeats: false, rule: "one action (the next episode, follow), held at least 2 s; the brand belongs here", visual: "brand", enter: "hard cut on the beat" },
         ],
+        free: false,
     },
     Template {
         id: "news-short",
@@ -87,6 +97,7 @@ const TEMPLATES: &[Template] = &[
             Beat { id: "next", repeats: false, rule: "what happens next, or what the viewer can do", visual: "real", enter: "slide: moving on" },
             Beat { id: "cta", repeats: false, rule: "one action, held at least 2 s; the brand belongs here", visual: "brand", enter: "hard cut on the beat" },
         ],
+        free: false,
     },
     Template {
         id: "deep-dive",
@@ -106,6 +117,20 @@ const TEMPLATES: &[Template] = &[
             Beat { id: "takeaways", repeats: false, rule: "three points to keep, each held long enough to read twice", visual: "type", enter: "hard cut" },
             Beat { id: "cta", repeats: false, rule: "the next video or subscribe, held at least 3 s; the brand belongs here", visual: "brand", enter: "hard cut" },
         ],
+        free: false,
+    },
+    Template {
+        id: "short-free",
+        what: "a vertical short told in the structure its own story needs: sections named and ordered by the writer",
+        format: "9:16",
+        length: "30-60 s",
+        energy: "set by the story",
+        scene: "the picture changes when the information changes",
+        music: "drive",
+        music_gain: -8.0,
+        burned_captions: Some((60, SHORTS_CAPTION_Y, SHORTS_CAPTION_WIDTH)),
+        beats: &[],
+        free: true,
     },
 ];
 
@@ -148,6 +173,9 @@ fn describe(t: &Template) -> Value {
 /// template's order, a beat repeated only where it may be, hook and cta
 /// present.
 fn check_sections<'a>(t: &'a Template, sections: &[Value]) -> Result<Vec<(&'a Beat, String, Option<String>)>, EditError> {
+    if t.free {
+        return check_free_sections(sections);
+    }
     let mut out: Vec<(&Beat, String, Option<String>)> = Vec::new();
     let mut at = 0usize;
     for (i, s) in sections.iter().enumerate() {
@@ -170,6 +198,26 @@ fn check_sections<'a>(t: &'a Template, sections: &[Value]) -> Result<Vec<(&'a Be
         }
     }
     Ok(out)
+}
+
+/// A free structure's sections: each names itself (`beat` is the writer's own label, e.g. "neden-onemli"),
+/// in the story's order; at least an opening and an ending. The name becomes the chapter's title.
+fn check_free_sections(sections: &[Value]) -> Result<Vec<(&'static Beat, String, Option<String>)>, EditError> {
+    if sections.len() < 2 {
+        return Err(bad("sections", "a free structure needs at least an opening and an ending"));
+    }
+    let last = sections.len() - 1;
+    sections
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let name = s.get("beat").and_then(Value::as_str).map(str::trim).filter(|x| !x.is_empty()).ok_or_else(|| bad(&format!("sections[{i}].beat"), "required: this section's own name"))?;
+            let text = s.get("text").and_then(Value::as_str).map(str::trim).filter(|x| !x.is_empty()).ok_or_else(|| bad(&format!("sections[{i}].text"), "required: what is said in this section"))?;
+            let title = s.get("title").and_then(Value::as_str).map(str::trim).filter(|x| !x.is_empty()).unwrap_or(name);
+            let role = if i == 0 { &FREE_OPENING } else if i == last { &FREE_ENDING } else { &FREE_MIDDLE };
+            Ok((role, text.split_whitespace().collect::<Vec<_>>().join(" "), Some(title.to_string())))
+        })
+        .collect()
 }
 
 /// `start_from_template {template, sections: [{beat, text, title?}], language?}`
@@ -241,7 +289,8 @@ pub fn start(doc: &mut Document, args: &Value) -> Result<Value, EditError> {
         .zip(&ranges)
         .map(|((beat, text, title), (first, last))| {
             let mut v = Value::obj();
-            v.set("beat", Value::str(beat.id));
+            v.set("beat", Value::str(if t.free { title.as_deref().unwrap_or(beat.id) } else { beat.id }));
+            v.set("role", Value::str(beat.id));
             if let Some(title) = title {
                 v.set("title", Value::str(title));
             }
@@ -314,6 +363,28 @@ mod tests {
     }
 
     #[test]
+    fn a_free_short_takes_the_story_s_own_sections() {
+        let mut doc = Document::new(crate::server::blank_project("Free", true));
+        let mut a = Value::obj();
+        a.set("template", Value::str("short-free"));
+        a.set("language", Value::str("tr"));
+        a.set("sections", Value::parse(r#"[{"beat":"soru","text":"Telefonun seni dinliyor mu?"},{"beat":"deney","text":"Bir hafta boyunca kahve dedim."},{"beat":"cevap","text":"Reklamlar başka yerden geliyor."},{"beat":"dongu","text":"Peki telefonun seni dinliyor mu?"}]"#).unwrap());
+        let r = start(&mut doc, &a).unwrap();
+        let board = r.get("storyboard").and_then(Value::as_array).unwrap();
+        let names: Vec<&str> = board.iter().filter_map(|b| b.get("beat").and_then(Value::as_str)).collect();
+        assert_eq!(names, ["soru", "deney", "cevap", "dongu"], "the writer's own sections, in the story's order");
+        let roles: Vec<&str> = board.iter().filter_map(|b| b.get("role").and_then(Value::as_str)).collect();
+        assert_eq!(roles, ["opening", "part", "part", "ending"]);
+        let chapters: Vec<String> = doc.project().root.get("chapters").and_then(Value::as_array).unwrap_or(&[]).iter().filter_map(|c| c.get("title").and_then(Value::as_str).map(str::to_string)).collect();
+        assert_eq!(chapters, ["soru", "deney", "cevap", "dongu"]);
+        // One section is not a story.
+        let mut one = a.clone();
+        one.set("sections", Value::parse(r#"[{"beat":"tek","text":"Bir cümle."}]"#).unwrap());
+        let mut doc2 = Document::new(crate::server::blank_project("Free", true));
+        assert!(start(&mut doc2, &one).is_err());
+    }
+
+    #[test]
     fn sections_must_follow_the_template() {
         let mut doc = Document::new(crate::server::blank_project("t", true));
         for (json, why) in [
@@ -326,6 +397,6 @@ mod tests {
             assert!(err.message().contains(why), "{json}: {}", err.message());
         }
         let list = start(&mut doc, &Value::obj()).unwrap();
-        assert_eq!(list.get("templates").and_then(Value::as_array).map(|a| a.len()), Some(3));
+        assert_eq!(list.get("templates").and_then(Value::as_array).map(|a| a.len()), Some(4), "explainer-short, news-short, deep-dive, short-free");
     }
 }
