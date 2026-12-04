@@ -157,7 +157,7 @@ const TEMPLATES: &[Template] = &[
     },
     Template {
         id: "countdown-short",
-        what: "a vertical short that counts down a few items from least to most important",
+        what: "a vertical short that lists a few items numbered from 1, the strongest last",
         format: "9:16",
         length: "35-55 s",
         energy: "punchy",
@@ -167,7 +167,7 @@ const TEMPLATES: &[Template] = &[
         burned_captions: Some((60, SHORTS_CAPTION_Y, SHORTS_CAPTION_WIDTH)),
         beats: &[
             Beat { id: "hook", repeats: false, rule: "what is at stake for the viewer and how many items, in under 2 s", visual: "real", enter: "open on a moving image, no fade-in" },
-            Beat { id: "item", repeats: true, rule: "one item: its number big, its name, one sentence why; the strongest item comes last", visual: "concept", enter: "hard cut on the beat; the number changes first" },
+            Beat { id: "item", repeats: true, rule: "one item: its number big, counting up from 1 (never down from 3: viewers told \"3 things\" expect 1 first), its name, one sentence why; the strongest item comes last", visual: "concept", enter: "hard cut on the beat; the number changes first" },
             Beat { id: "cta", repeats: false, rule: "one short question the viewer can answer from their own life, held at least 2 s; the brand belongs here", visual: "brand", enter: "hard cut on the beat" },
         ],
         free: false,
