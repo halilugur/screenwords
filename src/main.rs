@@ -26,16 +26,16 @@ Usage:
       Apply a ripple cut_range to the document model and write the result
       (project.json + revision.json) to DIR; prints the diff summary. Without
       --out the plan is only printed (dry run).
-  screenwords serve <project|--blank> [--port N] [--format 9:16|16:9]
+  screenwords serve <project|--blank> [--port N] [--host ADDR] [--format 9:16|16:9]
       Host the MCP server (the app's role) on 127.0.0.1; prints the
       ready.json first line with port / project / token / url.
-  screenwords app <project> [--port N]
+  screenwords app <project> [--port N] [--host ADDR]
       One process, one document: the web UI AND the MCP server on the same
       port, every committed change autosaved to <project>/ (project.json +
       revision.json). This is the Rust alternative's editor.
       serve and app draw a new token on every start unless
       SCREENWORDS_MCP_TOKEN (16-128 of A-Z a-z 0-9 - _) is set for them.
-  screenwords ui <project> [--port N]
+  screenwords ui <project> [--port N] [--host ADDR]
       The web editor UI on 127.0.0.1: overview, timeline, transcript, find,
       chapters, subtitles, dry-run cut.
   screenwords render <project> [--out FILE.html]
@@ -507,6 +507,16 @@ fn parse_port(args: &[String], default: u16) -> Result<u16, String> {
     Ok(default)
 }
 
+/// `--host ADDR`: where the editor listens. 127.0.0.1 (this machine only) unless asked; `--host 0.0.0.0`
+/// opens it to the network, as on the channel's server, where the owner opens it from another computer
+/// on his home network (4 Dec 2026). The editor has no password: open it only on a network you trust.
+fn parse_host(args: &[String]) -> Result<std::net::IpAddr, String> {
+    match args.iter().position(|a| a == "--host") {
+        Some(i) => args.get(i + 1).and_then(|v| v.parse().ok()).ok_or_else(|| "--host needs an address, e.g. 0.0.0.0".to_string()),
+        None => Ok(std::net::IpAddr::from([127, 0, 0, 1])),
+    }
+}
+
 /// `SCREENWORDS_MCP_TOKEN` in the server's own environment pins the Bearer
 /// token, so a client configured once survives restarts.
 fn server_token() -> Result<Option<String>, String> {
@@ -545,8 +555,9 @@ fn cmd_serve(args: &[String]) -> Result<ExitCode, String> {
         doc = Document::new(screenwords::server::blank_project("Blank", vertical));
     }
     let port = parse_port(args, 47999)?;
-    let listener = std::net::TcpListener::bind(("127.0.0.1", port))
-        .map_err(|e| format!("cannot bind 127.0.0.1:{port}: {e}"))?;
+    let host = parse_host(args)?;
+    let listener = std::net::TcpListener::bind((host, port))
+        .map_err(|e| format!("cannot bind {host}:{port}: {e}"))?;
     let (server, ready) = screenwords::server::McpServer::new_with_token(
         std::sync::Arc::new(std::sync::Mutex::new(doc)),
         None,
@@ -563,15 +574,16 @@ fn cmd_ui(args: &[String]) -> Result<ExitCode, String> {
     };
     let doc = doc_from_arg(target)?;
     let port = parse_port(args, 7846)?;
-    let listener = std::net::TcpListener::bind(("127.0.0.1", port))
-        .map_err(|e| format!("cannot bind 127.0.0.1:{port}: {e}"))?;
+    let host = parse_host(args)?;
+    let listener = std::net::TcpListener::bind((host, port))
+        .map_err(|e| format!("cannot bind {host}:{port}: {e}"))?;
     let addr = listener.local_addr().map_err(|e| e.to_string())?;
     let ui = std::sync::Arc::new(screenwords::ui::Ui::new(
         std::sync::Arc::new(std::sync::Mutex::new(doc)),
         std::sync::Arc::new(std::sync::Mutex::new(bundle_base(target))),
     ));
     println!("screenwords {} — web editor (Ctrl-C to stop)", screenwords::VERSION);
-    println!("UI: http://127.0.0.1:{}/", addr.port());
+    println!("UI: http://{}:{}/", if host.is_unspecified() { "127.0.0.1".to_string() } else { host.to_string() }, addr.port());
     screenwords::httpd::serve(listener, move |request| screenwords::ui::handle(&ui, request));
     Ok(ExitCode::SUCCESS)
 }
@@ -599,8 +611,9 @@ fn cmd_app(args: &[String]) -> Result<ExitCode, String> {
         Some(if path.is_dir() { path.to_path_buf() } else { path.parent().unwrap_or(Path::new(".")).to_path_buf() })
     };
     let port = parse_port(args, 7846)?;
-    let listener = std::net::TcpListener::bind(("127.0.0.1", port))
-        .map_err(|e| format!("cannot bind 127.0.0.1:{port}: {e}"))?;
+    let host = parse_host(args)?;
+    let listener = std::net::TcpListener::bind((host, port))
+        .map_err(|e| format!("cannot bind {host}:{port}: {e}"))?;
     let addr = listener.local_addr().map_err(|e| e.to_string())?;
     let shared = std::sync::Arc::new(std::sync::Mutex::new(doc));
     let (server, mut ready) =
@@ -609,7 +622,7 @@ fn cmd_app(args: &[String]) -> Result<ExitCode, String> {
     let ui = std::sync::Arc::new(screenwords::ui::Ui::new(shared, server.place.clone()));
     ui.prepare_sound();
     println!("screenwords {} — editor (UI + MCP on one document, Ctrl-C to stop)", screenwords::VERSION);
-    println!("UI:  http://127.0.0.1:{}/", addr.port());
+    println!("UI:  http://{}:{}/", if host.is_unspecified() { "127.0.0.1".to_string() } else { host.to_string() }, addr.port());
     println!("MCP: {ready}");
     screenwords::httpd::serve(listener, move |request| {
         if request.path.starts_with("/mcp") {
