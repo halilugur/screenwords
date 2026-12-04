@@ -420,7 +420,7 @@ const CLIP_LEAVE_S: f64 = 0.4;
 
 /// Footage (`videoClip`, not looping) still on screen in its last
 /// [`CLIP_LEAVE_S`] or after it has played out: until the component ends or
-/// the next scene cuts over it, whichever comes first. The fix is a cut well
+/// the next scene cuts over it, whichever comes first. The fix is
 /// footage long enough for its scene (Halil: no slowing it down, no reshaping
 /// the scene around it).
 pub fn frozen_clip_notes(data: &Value) -> Vec<String> {
