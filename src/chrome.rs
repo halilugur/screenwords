@@ -19,11 +19,33 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-/// Chrome where each system installs it; `CHROME_PATH` overrides it.
-pub fn chrome_path() -> PathBuf {
-    if let Some(path) = std::env::var_os("CHROME_PATH").filter(|p| !p.is_empty()) {
-        return PathBuf::from(path);
-    }
+/// The Chrome every film is drawn with: one fixed build of Chrome for
+/// Testing, fetched once by this program into [`crate::fetch::home`]. The
+/// same build on every machine draws the same pixels and has the same
+/// encoders, and an update of the system's own Chrome changes nothing.
+pub const PINNED_CHROME: &str = "158.0.8127.107";
+
+/// This system's name in Chrome for Testing's downloads, and where the
+/// program sits inside the unpacked folder.
+fn pinned_platform() -> Option<(&'static str, &'static str)> {
+    Some(match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => ("mac-arm64", "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"),
+        ("macos", "x86_64") => ("mac-x64", "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"),
+        ("linux", "x86_64") => ("linux64", "chrome"),
+        ("linux", "aarch64") => ("linux-arm64", "chrome"),
+        ("windows", "x86_64") => ("win64", "chrome.exe"),
+        _ => return None,
+    })
+}
+
+/// Where the pinned Chrome's program is, once installed.
+fn pinned_path() -> Option<PathBuf> {
+    let (platform, program) = pinned_platform()?;
+    Some(crate::fetch::home().join("chrome").join(PINNED_CHROME).join(format!("chrome-{platform}")).join(program))
+}
+
+/// The system's own Chrome, where each system installs it.
+fn system_chrome() -> Option<PathBuf> {
     let known: &[&str] = if cfg!(target_os = "macos") {
         &["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"]
     } else if cfg!(windows) {
@@ -31,7 +53,123 @@ pub fn chrome_path() -> PathBuf {
     } else {
         &["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium"]
     };
-    known.iter().map(PathBuf::from).find(|p| p.exists()).unwrap_or_else(|| PathBuf::from(known[0]))
+    known.iter().map(PathBuf::from).find(|p| p.exists())
+}
+
+/// Unpacks a zip into `dest`, keeping what a program needs to run: which
+/// files may be executed, and links (a Mac application is full of them).
+fn unpack(zip: &[u8], dest: &Path) -> Result<(), String> {
+    let entries = crate::zip::read_entries(zip).map_err(|e| e.to_string())?;
+    for entry in &entries {
+        if entry.name.split('/').any(|part| part == "..") || entry.name.starts_with('/') {
+            return Err(format!("the archive names a path outside itself: {}", entry.name));
+        }
+        let path = dest.join(&entry.name);
+        if entry.is_dir() {
+            std::fs::create_dir_all(&path).map_err(|e| format!("cannot create {}: {e}", path.display()))?;
+            continue;
+        }
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        }
+        let bytes = crate::zip::extract(zip, entry).map_err(|e| e.to_string())?;
+        let mode = entry.external_attr >> 16;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if mode & 0o170000 == 0o120000 {
+                let target = String::from_utf8(bytes).map_err(|_| format!("{}: a link to nowhere", entry.name))?;
+                std::os::unix::fs::symlink(&target, &path).map_err(|e| format!("cannot link {}: {e}", path.display()))?;
+                continue;
+            }
+            std::fs::write(&path, &bytes).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+            if mode & 0o777 != 0 {
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode & 0o777)).map_err(|e| format!("cannot set {}: {e}", path.display()))?;
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = mode;
+            std::fs::write(&path, &bytes).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Fetches and unpacks the pinned Chrome (about 200 MB, once) and returns
+/// its program. `say` hears how far the download is.
+pub fn install_pinned_chrome(say: &dyn Fn(u64, u64)) -> Result<PathBuf, String> {
+    let (platform, _) = pinned_platform().ok_or_else(|| format!("there is no Chrome for Testing for {} {}", std::env::consts::OS, std::env::consts::ARCH))?;
+    let program = pinned_path().expect("a platform");
+    if program.exists() {
+        return Ok(program);
+    }
+    let folder = crate::fetch::home().join("chrome");
+    let zip_path = folder.join(format!("chrome-{platform}-{PINNED_CHROME}.zip"));
+    let url = format!("https://storage.googleapis.com/chrome-for-testing-public/{PINNED_CHROME}/{platform}/chrome-{platform}.zip");
+    crate::fetch::download(&url, &zip_path, say)?;
+    let zip = std::fs::read(&zip_path).map_err(|e| format!("cannot read {}: {e}", zip_path.display()))?;
+    // Unpacked beside its place and moved in whole: a folder that is there is complete.
+    let staging = folder.join(format!("{PINNED_CHROME}.{}.part", std::process::id()));
+    let _ = std::fs::remove_dir_all(&staging);
+    let unpacked = unpack(&zip, &staging).and_then(|_| {
+        let place = folder.join(PINNED_CHROME);
+        match std::fs::rename(&staging, &place) {
+            Ok(()) => Ok(()),
+            // Another run put it there first.
+            Err(_) if program.exists() => Ok(()),
+            Err(e) => Err(format!("cannot move Chrome into {}: {e}", place.display())),
+        }
+    });
+    let _ = std::fs::remove_dir_all(&staging);
+    match unpacked {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&zip_path);
+            Ok(program)
+        }
+        Err(e) => {
+            // A broken archive is fetched again next time.
+            let _ = std::fs::remove_file(&zip_path);
+            Err(format!("Chrome {PINNED_CHROME} could not be unpacked: {e}"))
+        }
+    }
+}
+
+/// The Chrome to use, without fetching anything: `CHROME_PATH` when set,
+/// else the pinned build when it is installed, else the system's own.
+/// The path may not exist when there is none at all.
+pub fn chrome_path() -> PathBuf {
+    if let Some(path) = std::env::var_os("CHROME_PATH").filter(|p| !p.is_empty()) {
+        return PathBuf::from(path);
+    }
+    pinned_path().filter(|p| p.exists()).or_else(system_chrome).or_else(pinned_path).unwrap_or_else(|| PathBuf::from("chrome"))
+}
+
+/// The Chrome to use, fetched first when need be: `CHROME_PATH` when set;
+/// else the pinned build, installed on its first use. SCREENWORDS_CHROME=system
+/// asks for the system's own Chrome instead, which is also what is used —
+/// with a line on stderr — when the pinned one cannot be fetched.
+pub fn ensure_chrome() -> Result<PathBuf, String> {
+    if let Some(path) = std::env::var_os("CHROME_PATH").filter(|p| !p.is_empty()) {
+        return Ok(PathBuf::from(path));
+    }
+    if std::env::var("SCREENWORDS_CHROME").as_deref() == Ok("system") {
+        return system_chrome().ok_or_else(|| "SCREENWORDS_CHROME=system and no Chrome is installed on this system".to_string());
+    }
+    if let Some(program) = pinned_path().filter(|p| p.exists()) {
+        return Ok(program);
+    }
+    eprintln!("screenwords: fetching Chrome {PINNED_CHROME} (about 200 MB, once) into {}", crate::fetch::home().join("chrome").display());
+    match install_pinned_chrome(&crate::fetch::say_progress("Chrome")) {
+        Ok(program) => Ok(program),
+        Err(why) => match system_chrome() {
+            Some(own) => {
+                eprintln!("screenwords: {why}; using {} instead (frames may differ from the pinned build's)", own.display());
+                Ok(own)
+            }
+            None => Err(format!("{why}, and no Chrome is installed on this system (set CHROME_PATH to one)")),
+        },
+    }
 }
 
 /// How long one protocol call may take before Chrome counts as stuck: a
@@ -239,7 +377,7 @@ pub struct Chrome {
 
 impl Chrome {
     pub fn open() -> Result<Chrome, String> {
-        let path = chrome_path();
+        let path = ensure_chrome()?;
         let profile = temp_dir("sw-chrome-")?;
         let blank = profile.join("blank.html");
         std::fs::write(&blank, "<!doctype html><title>screenwords</title>").map_err(|e| format!("cannot write {}: {e}", blank.display()))?;
@@ -276,7 +414,7 @@ impl Chrome {
             .spawn()
             .map_err(|e| {
                 let _ = std::fs::remove_dir_all(&profile);
-                format!("cannot start Chrome ({}): {e}. Install Chrome or set CHROME_PATH", path.display())
+                format!("cannot start Chrome ({}): {e}", path.display())
             })?;
         remember_child(&child);
         lower_priority(&child);
@@ -522,14 +660,19 @@ pub fn embedded_sound(html: &Path) -> Option<Vec<u8>> {
 }
 
 /// For tests that need Chrome: false (the test passes unrun) on a machine
-/// without it — unless SW_REQUIRE_CHROME is set, as on CI, where a missing
-/// Chrome is a failure and not a reason to skip.
+/// that has none yet — unless SW_REQUIRE_CHROME is set, as on CI, where the
+/// pinned Chrome is fetched and a missing one is a failure, not a skip.
 #[cfg(test)]
 pub(crate) fn chrome_for_tests() -> bool {
+    // On CI the pinned Chrome is fetched like on any first run.
+    if std::env::var_os("SW_REQUIRE_CHROME").is_some() {
+        let program = ensure_chrome().unwrap_or_else(|e| panic!("SW_REQUIRE_CHROME is set and {e}"));
+        assert!(program.exists(), "SW_REQUIRE_CHROME is set and there is no Chrome at {}", program.display());
+        return true;
+    }
     if chrome_path().exists() {
         return true;
     }
-    assert!(std::env::var_os("SW_REQUIRE_CHROME").is_none(), "SW_REQUIRE_CHROME is set and there is no Chrome at {}", chrome_path().display());
     eprintln!("skipped: no Chrome at {}", chrome_path().display());
     false
 }

@@ -229,10 +229,13 @@ fails if the editor and player ever drift apart.
 ## Requirements
 
 - Rust (stable), any desktop OS Chrome runs on
-- [Chrome](https://www.google.com/chrome/) for MP4 export, previews, page
-  screenshots and reading MP3/M4A/video files (`CHROME_PATH` to override,
-  `CHROME_FLAGS` for extra flags such as `--no-sandbox` in a container).
-  Nothing else: no Node, no ffmpeg
+- Nothing to install for MP4 export, previews, page screenshots and reading
+  MP3/M4A/video files: on its first use the binary fetches one fixed build of
+  Chrome for Testing (about 200 MB) into `~/.screenwords/chrome`
+  (`SCREENWORDS_HOME` moves it), so every machine draws with the same Chrome
+  and a browser update changes nothing. `CHROME_PATH` names another Chrome,
+  `SCREENWORDS_CHROME=system` uses the system's own, `CHROME_FLAGS` adds
+  flags such as `--no-sandbox` in a container. No Node, no ffmpeg
 - TTS models (~1 GB English/Turkish) are staged into `tts-models/` on first
   synthesis — nothing is committed
 

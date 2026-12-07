@@ -30,6 +30,7 @@ pub mod catalog;
 pub mod check;
 pub mod chrome;
 pub mod devtools;
+pub mod fetch;
 pub mod edits;
 pub mod http;
 pub mod httpd;

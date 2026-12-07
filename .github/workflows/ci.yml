@@ -13,8 +13,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     env:
-      # The films are drawn and encoded by headless Chrome, which both
-      # runners have: a test that cannot find it fails instead of skipping.
+      # The films are drawn and encoded by the pinned Chrome, which the
+      # tests fetch like any first run: a test without it fails, not skips.
       SW_REQUIRE_CHROME: "1"
       # Chrome's sandbox needs privileges a Linux runner does not give.
       CHROME_FLAGS: ${{ matrix.os == 'ubuntu-latest' && '--no-sandbox' || '' }}
@@ -22,6 +22,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Keep the pinned Chrome between runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.screenwords/chrome
+          key: chrome-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/chrome.rs') }}
       - name: Build
         run: cargo build --locked --quiet
       - name: Test
