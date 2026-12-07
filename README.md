@@ -47,7 +47,7 @@ What you get from one `cargo build`:
   (lossless round-trips).
 - **An edit engine** — atomic batches, `ref` chaining, `ifRevision` conflict
   errors, ripple cuts, transcript correction, undo/redo with labels.
-- **602 built-in components** — titles, captions, shapes, charts, backgrounds,
+- **613 built-in components** — titles, captions, shapes, charts, backgrounds,
   transitions ([full catalog](COMPONENTS.md)), all drawn by one shared library
   injected into both the editor and the player.
 - **A film look** — `set_theme {look}` lays a finishing pass over every
@@ -104,6 +104,8 @@ sw srt examples/hello --format vtt     # subtitles from the edited transcript
 sw chapters examples/hello             # chapters + YouTube description
 sw validate some-package.swanim.zip    # lint a .swanim animation package
 sw tts "Merhaba dünya" --lang tr --out merhaba.wav   # --rate 0.6-1.5, 1 = calm narration
+sw check examples/hello                # one verdict before rendering: ok, or the problems
+sw tools                               # the tool surface and its version, as JSON
 ```
 
 MP4 export is the same binary: it drives headless Chrome itself, the way the
@@ -151,8 +153,33 @@ editor with the same `SCREENWORDS_MCP_TOKEN` (16-128 characters of
 Tools: `get_project`, `get_transcript`, `find_in_transcript`, `list_chapters`,
 `list_notes`, `export_subtitles`, `get_history`, `list_components`,
 `apply_edits`, `author_transcript`, `set_theme`, `synthesize_speech`,
-`find_background`, `preview_frames`, `import_image`, `undo`, `redo`. One-shot calls work without a client:
-`sw call list_components '{}'`.
+`find_background`, `preview_frames`, `check_film`, `import_image`,
+`import_audio`, `import_video`, `set_scenes`, `start_from_template`,
+`render_video`, `undo`, `redo` (`sw tools` lists every tool and argument).
+One-shot calls work without a client: `sw call list_components '{}'`.
+
+**The surface is a contract.** `toolsVersion` (in `sw tools`, `sw --version`
+and the MCP `initialize` answer) goes up only when a tool, an argument or an
+edit is taken away or changes its meaning; a caller written for one number
+works with every binary that says it, and `SCREENWORDS_TOOLS=N` makes the
+binary refuse a caller written for another. The surface is recorded in
+`tests/golden/tools.json`: `cargo test` fails on a change that is not
+recorded, and on one that takes something away under the same number.
+
+**One verdict before publishing.** `check_film` (`sw check <project>`) looks
+at a moment of every second and measures the sound: what leaves the frame or
+sits under a Short's controls, text over text, footage that freezes, words
+with no voice or timed where the voice is silent, a level that would clip.
+`problems` fail the film, `warnings` (a bare frame, a still stretch, music
+loud under the voice) do not; a pipeline with no person in it renders and
+publishes on `ok` alone.
+
+**Templates are data.** `start_from_template` lays a recurring format onto a
+fresh project: beats in order, a chapter per beat, captions, music. The
+built-in formats are in [`src/assets/templates.json`](src/assets/templates.json);
+a channel adds or replaces its own with `*.json` files in the folder
+`SCREENWORDS_TEMPLATES` names, a project with files in its bundle's
+`templates/` folder.
 
 An agent designs with the same loop a person would. `list_components
 {componentId}` lists every param that component's renderer really reads
@@ -187,6 +214,12 @@ screenshots above.
 | `server` / `ui` / `render` | MCP server, web editor, shared animated renderer |
 | `theme` / `look` | The palette and the film look: document data the renderer finishes every frame with |
 | `tts` | On-device ONNX voices (English Phonon, Turkish Ahenk Cep and Antalia-2 Mini) + alignment |
+| `chrome` | Headless Chrome driven over its DevTools protocol: the WebSocket client, a page, the film's stage |
+| `mp4` / `mux` / `media` | The render: frames and sound encoded in the page, the MP4 written here; audio and footage read through Chrome's codecs |
+| `loudness` | EBU R 128 loudness, true peak, look-ahead limiter |
+| `preview` / `check` | Looking at the film before rendering it: measured boxes, contact sheets, one verdict |
+| `templates` | Recurring formats, as data |
+| `devtools` | The repository's upkeep: `screenwords dev test-draw \| param-docs \| fonts \| golden \| tools` |
 | `json`, `regex`, `http(d)`, `inflate`, `zip` | The std-only foundations |
 
 Component renderers live in [`src/assets/components/`](src/assets/components) —
@@ -206,8 +239,16 @@ fails if the editor and player ever drift apart.
 ## Testing
 
 ```bash
-cargo test    # 110 tests: engine contracts, renderer data, UI routes, pages
+cargo test    # engine contracts, renderer data, UI routes, pages, the render itself
 ```
+
+With Chrome on the machine the tests also draw: the component library's own
+checks run in it (`screenwords dev test-draw`), every catalog component and
+the sample film are drawn and compared with the record in
+[`tests/golden`](tests/golden) (`screenwords dev golden`; `--update` records a
+change that is meant), a clip is rendered and read back, and a sound goes
+through the encoder and comes back. Without Chrome those tests pass unrun,
+unless `SW_REQUIRE_CHROME` is set, as it is on CI.
 
 ## License
 

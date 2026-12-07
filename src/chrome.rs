@@ -269,9 +269,7 @@ impl Chrome {
             ])
             .args(std::env::var("CHROME_FLAGS").unwrap_or_default().split_whitespace())
             .arg(format!("--user-data-dir={}", profile.display()))
-            // An empty page of this machine's own, not about:blank: Chrome
-            // gives its encoders and decoders only to a page it can trust.
-            .arg(file_url(&blank))
+            .arg("about:blank")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -330,6 +328,11 @@ impl Chrome {
         attach.set("flatten", Value::Bool(true));
         chrome.session = chrome.send("Target.attachToTarget", attach)?.get("sessionId").and_then(Value::as_str).ok_or("Chrome attached no page")?.to_string();
         chrome.send("Page.enable", Value::obj())?;
+        // An empty page of this machine's own, not about:blank: Chrome gives
+        // its encoders and decoders only to a page it can trust. Opened here
+        // and waited for, so nothing a caller puts on the page is lost to a
+        // page still on its way in.
+        chrome.navigate(&file_url(&blank), Duration::from_secs(15))?;
         Ok(chrome)
     }
 
