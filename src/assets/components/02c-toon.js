@@ -1269,6 +1269,7 @@ function swToonCharacter(ctx, opts, styleName) {
     fingertip: toWorld(farTip),
     nearHand: toWorld(nearTip),
     head: toWorld(headC),
+    feet: toWorld({ x: 0, y: GROUND }),
     aim, box, pose
   };
 }
@@ -1326,10 +1327,7 @@ function swSpeakerAt(words, t) {
 SWDraw.speakerAt = swSpeakerAt;
 (() => {
   const detailed = SWDraw.character;
-  /* A character at x, y: a cast member or a kit, with pose, emotion, gaze
-     and pointing (list_components {componentId: 'codeOverlay_x'} notes
-     the options); returns its joints. */
-  SWDraw.character = (ctx, opts) => {
+  const drawn = (ctx, opts) => {
     opts = swAge(swCastResolve(opts));
     /* A kit member: the kit's illustrated parts under the flat skeleton. */
     if (opts && opts.kit && !opts.parts && typeof swKitParts === 'function') {
@@ -1356,5 +1354,79 @@ SWDraw.speakerAt = swSpeakerAt;
     if (hs) o.hair = HAIR[hs] || hs;
     return swToonCharacter(ctx, Object.assign(o, { parts: swKitParts(o) }), 'flat');
   };
+  /* A character at x, y: a cast member or a kit, with pose, emotion, gaze
+     and pointing (list_components {componentId: 'codeOverlay_x'} notes
+     the options); returns its joints, its head and its feet. `floating:
+     true` says it is meant to have nothing under it (it swims, flies,
+     falls); `distant: true` that it is meant to be small. */
+  SWDraw.character = (ctx, opts) => {
+    if (!swStage) return drawn(ctx, opts);
+    /* watched: what its head painted is kept, to see later what covers it */
+    const before = swCanvasPixels(ctx);
+    const r = drawn(ctx, opts);
+    if (!r || !r.feet || !r.head) return r;
+    const after = swCanvasPixels(ctx);
+    const feet = swOnCanvas(ctx, r.feet.x, r.feet.y), head = swOnCanvas(ctx, r.head.x, r.head.y);
+    /* its head: what a viewer must see of it (a desk may hide the legs, a crowd a shoulder) */
+    let own = null;
+    if (before && after) {
+      own = [];
+      const wide = ctx.canvas.width, reach = Math.abs(feet.y - head.y) * 0.1;
+      const x0 = Math.max(0, Math.floor(head.x - reach)), x1 = Math.min(wide - 1, Math.ceil(head.x + reach));
+      const y0 = Math.max(0, Math.floor(head.y - reach)), y1 = Math.min(ctx.canvas.height - 1, Math.ceil(head.y + reach));
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const i = (y * wide + x) * 4;
+        if (Math.abs(after[i] - before[i]) + Math.abs(after[i + 1] - before[i + 1]) + Math.abs(after[i + 2] - before[i + 2]) + Math.abs(after[i + 3] - before[i + 3]) > 24) own.push(i);
+      }
+    }
+    const o = opts || {};
+    swStage.figures.push({
+      name: String(o.cast || o.label || o.name || 'a figure'),
+      feet, head,
+      seated: !!(r.joints && r.joints.seated) || !!o.seated, floating: !!o.floating, distant: !!o.distant,
+      own, after
+    });
+    return r;
+  };
   SWDraw.characterStyles = ['detailed', ...Object.keys(SW_TOON)];
+  /* Declares what figures stand on where the drawing made it itself (a
+     floor, a deck, a stair tread): y alone is a ground across the frame,
+     {y, x, w} a surface w wide from x, {y, bottom} ground from y down to
+     bottom (a floor seen from above, where figures further back stand
+     higher). Scenery and the story's sets declare theirs. Returns y. */
+  SWDraw.ground = (ctx, at) => {
+    const g = at && typeof at === 'object' ? at : { y: at };
+    const y = ecN(g.y, 0), x = ecN(g.x, -1e5), w = ecN(g.w, 2e5);
+    swNoteGround(ctx, x, y, x + w, ecN(g.bottom, y));
+    return y;
+  };
+  /* Starts watching the stage: figures and grounds drawn from now on are noted. */
+  SWDraw.watchStage = () => { swStage = { figures: [], grounds: [] }; };
+  /* Ends the watch and says how each figure stands, in the canvas's pixels:
+     [{name, feet {x, y}, height, grounded, gap (pixels between its feet and
+     the nearest ground, when not grounded), covered (0..1 of its head,
+     painted over since), seated, floating, distant}]. */
+  SWDraw.stageReport = ctx => {
+    const stage = swStage;
+    swStage = null;
+    if (!stage) return [];
+    const last = swCanvasPixels(ctx);
+    return stage.figures.map(f => {
+      const height = Math.abs(f.feet.y - f.head.y) * 1.14;
+      /* on a ground: its feet within a few hundredths of its height of one */
+      const slack = Math.max(2, height * 0.04);
+      let gap = Infinity;
+      for (const g of stage.grounds) {
+        if (f.feet.x < g.x0 - slack || f.feet.x > g.x1 + slack) continue;
+        gap = Math.min(gap, f.feet.y < g.y0 ? g.y0 - f.feet.y : f.feet.y > g.y1 ? f.feet.y - g.y1 : 0);
+      }
+      let covered = 0;
+      if (last && f.own && f.own.length) {
+        let lost = 0;
+        for (const i of f.own) if (Math.abs(last[i] - f.after[i]) + Math.abs(last[i + 1] - f.after[i + 1]) + Math.abs(last[i + 2] - f.after[i + 2]) > 36) lost++;
+        covered = lost / f.own.length;
+      }
+      return { name: f.name, feet: f.feet, height, grounded: gap <= slack, gap: Number.isFinite(gap) ? gap : null, covered, seated: f.seated, floating: f.floating, distant: f.distant };
+    });
+  };
 })();

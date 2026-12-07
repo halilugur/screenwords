@@ -379,6 +379,8 @@ function swStory(ctx, opts) {
   const s = (portrait ? U / 520 : U / 640) * ecN(sc.scale, 1);
   const font = opts.fontFamily || '"Space Grotesk", sans-serif';
   const floorY = SWDraw.setFloor(sc.set, H);
+  /* the set's floor: the cast on its line, a crowd further back and higher */
+  swNoteGround(ctx, -1e5, floorY - Math.min(W, H) * 0.3, 1e5, H);
   const { plans, items, solo } = swStoryBlocking(sc, a, b, W, s, lines, words, opts.view, castTable);
   const actions = swStoryActions(sc, lines, words, a);
   const people = (sc.cast || []).filter(m => m && typeof m.cast === 'string');

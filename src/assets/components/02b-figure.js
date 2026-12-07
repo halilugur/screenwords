@@ -8,6 +8,26 @@
    mirrored frame when it faces left, so shading flips with it. */
 let swLightX = 1;
 
+/* What a scene's figures stand on. A figure is a body in a place: its feet
+   are on something, it is large enough to be read, and what is drawn after
+   it does not bury it. While the stage is watched (preview_frames and
+   check_film do, never a render) every figure drawn and every ground
+   declared is noted here, in the canvas's own pixels, and
+   SWDraw.stageReport says what is wrong with each figure. */
+let swStage = null;
+const swOnCanvas = (ctx, x, y) => {
+  const m = typeof ctx.getTransform === 'function' ? ctx.getTransform() : { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+  return { x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f };
+};
+const swCanvasPixels = ctx => (ctx.canvas && typeof ctx.getImageData === 'function' ? ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height).data : null);
+/* A ground noted for the watch: a band from (x0, y0) to (x1, y1) in the
+   drawing's own space (a line when y1 is y0). */
+function swNoteGround(ctx, x0, y0, x1, y1) {
+  if (!swStage) return;
+  const a = swOnCanvas(ctx, x0, y0), b = swOnCanvas(ctx, x1, y1);
+  swStage.grounds.push({ x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), y0: Math.min(a.y, b.y), y1: Math.max(a.y, b.y) });
+}
+
 /* Cel fill: base colour, a soft highlight crescent toward the light and a
    shade crescent away from it, all clipped to the shape (works on unions). */
 function swCel(ctx, path, base, o) {
@@ -1362,6 +1382,7 @@ Object.assign(SWDraw, {
       fingertip: tipW,
       nearHand: toWorld(fromUpper(nearArm.tip)),
       head: toWorld(fromUpper(headC)),
+      feet: toWorld({ x: 0, y: GROUND }),
       aim, box, pose
     };
   }

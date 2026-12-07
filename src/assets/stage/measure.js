@@ -158,8 +158,16 @@
         o.save();
         o.scale(1 / S, 1 / S);
         o.translate(M, M);
+        /* the figures it draws are watched: where each stands, how tall it is, what covers it */
+        if (SWDraw.watchStage) SWDraw.watchStage();
         try { drawSharedComponents(o, W, H, at, [c], { canvas: off, docName: D.name, words: D.words || [], cast: D.cast || {} }); } catch (e) { row.error = String(e && e.message || e); }
         o.restore();
+        const figures = SWDraw.stageReport ? SWDraw.stageReport(o) : [];
+        if (figures.length) row.figures = figures.map(f => ({
+          name: f.name, x: Math.round(f.feet.x * S - M), y: Math.round(f.feet.y * S - M), tall: Math.round(f.height * S),
+          grounded: f.grounded, gap: f.gap == null ? null : Math.round(f.gap * S), covered: Math.round(f.covered * 100) / 100,
+          seated: f.seated, floating: f.floating, distant: f.distant
+        }));
         const px = o.getImageData(0, 0, cw, ch).data;
         let l = cw, t = ch, r = -1, b = -1;
         for (let y = 0; y < ch; y++) for (let x = 0, i = y * cw * 4 + 3; x < cw; x++, i += 4) {

@@ -689,6 +689,8 @@ function swScenery(ctx, spec, o) {
     }
   }
   ctx.restore();
+  /* figures stand on the floor line and, further back, up to where the ground ends */
+  swNoteGround(ctx, -1e5, spec.inside ? fy : fy - U * 0.14, 1e5, H);
   return { floor: fy };
 }
 SWDraw.scenery = swScenery;

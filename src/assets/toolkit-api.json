@@ -6,7 +6,7 @@
 "balance": {"call":"balance(text, n)","doc":"A sentence in n lines of near-equal length (n 1 or 2)."},
 "bounce": {"call":"bounce(t)","doc":"A dropped ball's bounce, 0..1 → 0..1, settling at 1."},
 "cel": {"call":"cel(ctx, path, base, o)","doc":"Cel fill: base colour, a soft highlight crescent toward the light and a shade crescent away from it, all clipped to the shape (works on unions)."},
-"character": {"call":"character(ctx, opts)","doc":"A character at x, y: a cast member or a kit, with pose, emotion, gaze and pointing (list_components {componentId: 'codeOverlay_x'} notes the options); returns its joints."},
+"character": {"call":"character(ctx, opts)","doc":"A character at x, y: a cast member or a kit, with pose, emotion, gaze and pointing (list_components {componentId: 'codeOverlay_x'} notes the options); returns its joints, its head and its feet. `floating: true` says it is meant to have nothing under it (it swims, flies, falls); `distant: true` that it is meant to be small."},
 "clamp": {"call":"clamp(v, a, b)","doc":"v held between a and b."},
 "conversation": {"call":"conversation(ctx, opts)","doc":"The studio. opts: W, H, time, localTime, words, castTable, seats [{cast, role?, bio?, color?, name?}], title?, subtitle?, liveLabel?, camera ('auto' | 'wide'), lowerThirds (default on), intro (default on). A seat's colour defaults to the member's seatColor, then a palette."},
 "conversationPlan": {"call":"conversationPlan(words)","doc":"A transcript spoken in turns, directed: {lines, poses, emotions, shots} — each speaker's keyframed poses and emotions and the camera's shots — cached per words array."},
@@ -23,6 +23,7 @@
 "fx.ink": {"call":"fx.ink(ctx, o)","doc":"Ink that grows from (x, y) upward into branches as progress goes from 0 to 1 — a trunk first, then forks, then twigs with a drop at each tip."},
 "fx.rays": {"call":"fx.rays(ctx, o)","doc":"Soft shafts of light from (x, y), fanning around `angle` (degrees, 90 points down); they breathe slowly."},
 "fx.sparkle": {"call":"fx.sparkle(ctx, o)","doc":"Four-point stars blinking around a point."},
+"ground": {"call":"ground(ctx, at)","doc":"Declares what figures stand on where the drawing made it itself (a floor, a deck, a stair tread): y alone is a ground across the frame, {y, x, w} a surface w wide from x, {y, bottom} ground from y down to bottom (a floor seen from above, where figures further back stand higher). Scenery and the story's sets declare theirs. Returns y."},
 "hand": {"call":"hand(ctx, x, y, angle, pose, o)","doc":"An articulated hand at wrist (x, y) pointing along `angle` (radians). pose: open | wave | relaxed | point | fist | thumbsUp | hold."},
 "hash": {"call":"hash(n)","doc":"A repeatable 0..1 for any number: the same particle lands in the same place on every frame and every render."},
 "ik2": {"call":"ik2(x1, y1, tx, ty, L1, L2, bendDir)","doc":"Analytical 2-bone Inverse Kinematics solver: shoulder/hip (x1, y1) -> target (tx, ty) with bone lengths L1, L2 and bend direction (+1 or -1)."},
@@ -55,6 +56,7 @@
 "speakerAt": {"call":"speakerAt(words, t)","doc":"Who is speaking at time t (holding 0.3 s past a word's end), or null."},
 "spline": {"call":"spline(pts, per)","doc":"Dense spline samples through a few control points."},
 "spring": {"call":"spring(t, freq, decay)","doc":"A spring settling on 1, t seconds after release: freq (default 14) sets the wobble, decay (default 6) how fast it dies."},
+"stageReport": {"call":"stageReport(ctx)","doc":"Ends the watch and says how each figure stands, in the canvas's pixels: [{name, feet {x, y}, height, grounded, gap (pixels between its feet and the nearest ground, when not grounded), covered (0..1 of its head, painted over since), seated, floating, distant}]."},
 "stagger": {"call":"stagger(i, ms)","doc":"The delay of the i-th part of a staggered entrance, in seconds (ms apart, default 60): parts arrive one after another, not all at once."},
 "story": {"call":"story(ctx, opts)","doc":"Draw the story at time t. opts: W, H, time, words, castTable, scenes, theme, fontFamily, camera."},
 "storyScenes": {"call":"storyScenes(scenes, lines, words, end)","doc":"The scene timeline: [{scene, a, b}] in order, the first from 0."},
@@ -63,5 +65,6 @@
 "taper": {"call":"taper(ctx, pts, w0, w1, color, o)","doc":"Variable-width (tapered) stroke through control points."},
 "text": {"call":"text(ctx, s, x, y, o)","doc":"One line of text at x, y (px): o {size, color, align, weight, font, baseline}, defaulting to 36 px, the theme's ink, centred, bold."},
 "upper": {"call":"upper(text, lang)","doc":"Capitals for the language: upper('istanbul', 'tr') is \"İSTANBUL\"."},
-"viseme": {"call":"viseme(words, time)","doc":"Viseme for the spoken word at `time`: the letter under the playhead picks a mouth shape (A/E/O/U/M/F/S/L), blended into the next one and eased open/closed at the word's edges."}
+"viseme": {"call":"viseme(words, time)","doc":"Viseme for the spoken word at `time`: the letter under the playhead picks a mouth shape (A/E/O/U/M/F/S/L), blended into the next one and eased open/closed at the word's edges."},
+"watchStage": {"call":"watchStage()","doc":"Starts watching the stage: figures and grounds drawn from now on are noted."}
 }

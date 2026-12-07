@@ -99,6 +99,64 @@ fn is_placed(s: &Seen) -> bool {
     !whole_frame && s.cover < 0.8
 }
 
+/// A figure cannot be read as a person under this share of the frame's
+/// short side, nor under this share of its height (a tall frame leaves a
+/// figure sized for its width lost in it).
+const FIGURE_MIN_SHARE: f64 = 0.2;
+const FIGURE_MIN_OF_HEIGHT: f64 = 0.16;
+/// A figure with more than this share of its head painted over is buried.
+const FIGURE_COVERED: f64 = 0.3;
+
+/// What is wrong with the figures the frames' components drew (`figures`
+/// in a component's row, from the engine's own watch of its stage): one
+/// that stands on nothing, one too small to read, one whose head a code
+/// overlay paints over after drawing it. `width` and `height` are the frame's, in pixels;
+/// positions are said in the 1080-wide space scenes are written in. One
+/// line per figure and fault, at the first moment it shows.
+pub fn figure_notes(frames: &[Value], width: f64, height: f64) -> Vec<String> {
+    let tall_enough = (1080.0 * (height / width).min(1.0) * FIGURE_MIN_SHARE).max(1080.0 * height / width * FIGURE_MIN_OF_HEIGHT);
+    let mut out: Vec<(String, String)> = Vec::new();
+    for frame in frames {
+        let t = frame.get("time").and_then(Value::as_f64).unwrap_or(0.0);
+        for row in frame.get("components").and_then(Value::as_array).unwrap_or(&[]) {
+            let text = |k: &str| row.get(k).and_then(Value::as_str).unwrap_or("");
+            let who = format!("{} ({})", text("componentId"), text("id"));
+            for figure in row.get("figures").and_then(Value::as_array).unwrap_or(&[]) {
+                let name = figure.get("name").and_then(Value::as_str).unwrap_or("a figure");
+                let number = |k: &str| figure.get(k).and_then(Value::as_f64);
+                let is = |k: &str| figure.get(k).and_then(Value::as_bool).unwrap_or(false);
+                let mut note = |fault: &str, said: String| {
+                    let key = format!("{}:{name}:{fault}", text("id"));
+                    if !out.iter().any(|(k, _)| *k == key) {
+                        out.push((key, said));
+                    }
+                };
+                let (x, y) = (number("x").unwrap_or(0.0), number("y").unwrap_or(0.0));
+                if !is("grounded") && !is("seated") && !is("floating") {
+                    let nearest = match number("gap") {
+                        Some(gap) => format!("the nearest ground is {gap:.0} px away"),
+                        None => "no ground is declared under it".to_string(),
+                    };
+                    note("ground", format!("{who}: {name} stands on nothing at {t}s (feet at x {x:.0}, y {y:.0}; {nearest}): put its feet on the scenery's floor, or draw the surface it stands on and declare it with sw.ground(ctx, y) — floating: true for one that swims, flies or falls"));
+                }
+                let tall = number("tall").unwrap_or(0.0);
+                if !is("distant") && tall > 0.0 && tall < tall_enough {
+                    note("small", format!("{who}: {name} is {tall:.0} px tall at {t}s, too small to read as a person in this frame (under {tall_enough:.0} px): scale it up and frame the shot on it — distant: true for one meant as a far-off figure"));
+                }
+                // Judged where the drawing is the scene's own code: the engine's
+                // own scenes (a story, a conversation) order their figures and
+                // furniture themselves, and cross from one scene to the next
+                // by painting over the last.
+                let covered = number("covered").unwrap_or(0.0);
+                if covered > FIGURE_COVERED && text("componentId").starts_with("codeOverlay_") {
+                    note("covered", format!("{who}: {:.0} % of {name}'s head is painted over at {t}s by what the component draws after it: draw the figure later, or move what covers it", covered * 100.0));
+                }
+            }
+        }
+    }
+    out.into_iter().map(|(_, said)| said).collect()
+}
+
 /// What the measured frames say is wrong (`problems`: a component leaves the
 /// frame, painted nothing, or threw) and what is worth a look (`overlaps`:
 /// two placed components covering each other — wanted for text on a card,
@@ -540,6 +598,7 @@ pub fn preview_frames(project: &crate::project::Project, base: &Path, args: &Val
         let report = report.map_err(|e| format!("preview failed: {e}"))?;
         let frames: Vec<Value> = report.get("frames").and_then(Value::as_array).map(|f| f.to_vec()).unwrap_or_default();
         let (mut problems, overlaps) = layout_notes(&frames);
+        problems.extend(figure_notes(&frames, width, height));
         problems.extend(frozen_clip_notes(&data));
         problems.extend(late_clip_notes(&data));
         // A 9:16 film is a Short: what YouTube lays over it hides text there.
@@ -726,6 +785,10 @@ fn slim_frame(frame: &Value) -> Value {
                     o.set("box", row.get("box").cloned().unwrap_or(Value::Null));
                     if let Some(elements) = row.get("elements") {
                         o.set("elements", elements.clone());
+                    }
+                    // Where each figure stands and how tall it is, in the scene's 1080-wide pixels.
+                    if let Some(figures) = row.get("figures") {
+                        o.set("figures", figures.clone());
                     }
                     o
                 })
@@ -1243,6 +1306,65 @@ mod tests {
         assert!(html.contains("alt=\"a\"><img src='https://example.com/b.png'><img src=\"media/none.png\">"), "{html}");
         let css = scene.get("css").and_then(Value::as_str).unwrap();
         assert!(css.contains("url(data:image/png;base64,") && css.ends_with(".x { background: url('../up.png'); }"), "{css}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_figure_on_nothing_too_small_or_buried_is_a_problem() {
+        let frame = |figure: &str| {
+            let row = format!(r#"{{"id": "cmp_1", "componentId": "codeOverlay_dawn", "box": {{"x": 0, "y": 0, "w": 1, "h": 1}}, "cover": 1, "start": 0, "end": 9, "figures": [{figure}]}}"#);
+            Value::parse(&format!(r#"{{"time": 2, "components": [{row}]}}"#)).unwrap()
+        };
+        let stands = r#"{"name": "keeper", "x": 430, "y": 1380, "tall": 420, "grounded": true, "gap": 0, "covered": 0.05, "seated": false, "floating": false, "distant": false}"#;
+        assert!(figure_notes(&[frame(stands)], 1080.0, 1920.0).is_empty());
+        // On the sea, a tenth of the frame tall, half under a glowing page: three findings.
+        let wrong = r#"{"name": "keeper", "x": 430, "y": 1380, "tall": 150, "grounded": false, "gap": null, "covered": 0.52, "seated": false, "floating": false, "distant": false}"#;
+        let notes = figure_notes(&[frame(wrong), frame(wrong)], 1080.0, 1920.0);
+        assert_eq!(notes.len(), 3, "once each, however many frames show it: {notes:?}");
+        assert!(notes[0].contains("keeper stands on nothing at 2s") && notes[0].contains("no ground is declared") && notes[0].contains("sw.ground"), "{}", notes[0]);
+        assert!(notes[1].contains("150 px tall") && notes[1].contains("under 307 px"), "{}", notes[1]);
+        assert!(notes[2].contains("52 % of keeper's head is painted over"), "{}", notes[2]);
+        // What is meant is said, and then not reported: swimming, seated, far away.
+        for meant in [wrong.replace(r#""floating": false"#, r#""floating": true"#), wrong.replace(r#""seated": false"#, r#""seated": true"#)] {
+            assert!(!figure_notes(&[frame(&meant)], 1080.0, 1920.0).iter().any(|n| n.contains("stands on nothing")));
+        }
+        assert!(!figure_notes(&[frame(&wrong.replace(r#""distant": false"#, r#""distant": true"#))], 1080.0, 1920.0).iter().any(|n| n.contains("too small")));
+        // In a landscape frame the short side is its height: 1080 x 607.5 in scene pixels.
+        assert!(figure_notes(&[frame(&stands.replace("420", "230"))], 1920.0, 1080.0).is_empty(), "230 px is enough of 607");
+        assert!(!figure_notes(&[frame(&stands.replace("420", "230"))], 1080.0, 1920.0).is_empty(), "and lost in 1920");
+        let near = stands.replace(r#""grounded": true, "gap": 0"#, r#""grounded": false, "gap": 46"#);
+        assert!(figure_notes(&[frame(&near)], 1080.0, 1920.0)[0].contains("the nearest ground is 46 px away"));
+    }
+
+    #[test]
+    fn the_engine_says_where_its_figures_stand() {
+        // The same figure three ways in a code overlay: over a declared
+        // ground, over nothing, and under a slab drawn after it.
+        if !crate::chrome::chrome_for_tests() {
+            return;
+        }
+        let dir = crate::chrome::temp_dir("sw-figures-").unwrap();
+        let look = |code: &str| -> Vec<String> {
+            let mut doc = crate::edits::Document::new(crate::server::blank_project("t", true));
+            let mut args = Value::parse(r#"{"componentId": "codeOverlay_room", "start": 0, "end": 4, "params": {}}"#).unwrap();
+            args.get_mut("params").unwrap().set("code", Value::str(code));
+            doc.apply_edits(None, None, &[crate::edits::EditOp::new("add_component", args)]).unwrap();
+            let report = preview_frames(doc.project(), &dir, &Value::parse(r#"{"times": [1]}"#).unwrap()).unwrap();
+            report.get("problems").and_then(Value::as_array).unwrap().iter().filter_map(Value::as_str).map(str::to_string).collect()
+        };
+        let room = "ctx.fillStyle = '#E8DCC0'; ctx.fillRect(0, 0, W, H); ctx.fillStyle = '#8A6A45'; ctx.fillRect(0, 1400, W, 520);";
+        let figure = "sw.character(ctx, { x: 540, y: 1400 - 170 * 2.2, scale: 2.2, label: 'usta' });";
+        let stands = look(&format!("{room} sw.ground(ctx, 1400); {figure}"));
+        assert!(!stands.iter().any(|p| p.contains("usta")), "{stands:?}");
+        let floats = look(&format!("{room} {figure}"));
+        assert!(floats.iter().any(|p| p.contains("usta stands on nothing")), "{floats:?}");
+        let buried = look(&format!("{room} sw.ground(ctx, 1400); {figure} ctx.fillStyle = '#FFF4C2'; ctx.fillRect(300, 700, 480, 420);"));
+        assert!(buried.iter().any(|p| p.contains("of usta's head is painted over")), "{buried:?}");
+        // A desk over its legs hides nothing a viewer needs.
+        let desk = look(&format!("{room} sw.ground(ctx, 1400); {figure} ctx.fillStyle = '#5A4028'; ctx.fillRect(300, 1180, 480, 220);"));
+        assert!(!desk.iter().any(|p| p.contains("painted over")), "{desk:?}");
+        let tiny = look(&format!("{room} sw.ground(ctx, 1400); sw.character(ctx, {{ x: 540, y: 1400 - 170 * 0.8, scale: 0.8, label: 'usta' }});"));
+        assert!(tiny.iter().any(|p| p.contains("too small to read")), "{tiny:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

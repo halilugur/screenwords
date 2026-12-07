@@ -199,6 +199,7 @@ pub fn check(project: &Project, base: &Path) -> Result<Value, String> {
         let frames: Vec<Value> = report.get("frames").and_then(Value::as_array).map(|f| f.to_vec()).unwrap_or_default();
         let (found, overlaps) = crate::preview::layout_notes(&frames);
         problems.extend(found);
+        problems.extend(crate::preview::figure_notes(&frames, width, height));
         problems.extend(crate::preview::frozen_clip_notes(&data));
         problems.extend(crate::preview::late_clip_notes(&data));
         if short {

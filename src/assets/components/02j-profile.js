@@ -445,5 +445,5 @@ function swProfileCharacter(ctx, opts) {
     ctx.fillStyle = '#F8FAFC'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(opts.label, 0, GROUND + 35.5);
     ctx.restore();
   }
-  return { facing, style: 'side', view: 'side', joints, fingertip: toWorld(nearTip), nearHand: toWorld(farTip), head: toWorld(headC), pose };
+  return { facing, style: 'side', view: 'side', joints, fingertip: toWorld(nearTip), nearHand: toWorld(farTip), head: toWorld(headC), feet: toWorld({ x: 0, y: GROUND }), pose };
 }
