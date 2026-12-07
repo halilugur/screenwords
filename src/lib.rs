@@ -46,6 +46,7 @@ pub mod mux;
 pub mod preview;
 pub mod project;
 pub mod rational;
+pub mod script;
 pub mod reads;
 pub mod regex;
 pub mod render;

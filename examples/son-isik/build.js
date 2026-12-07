@@ -2,36 +2,8 @@
  * Build “Son Işık” — a 9:16, Turkish-narrated short about an old lighthouse
  * keeper’s last night, drawn with codeOverlay scenes and the golden film look.
  *
- *   cargo build --release && node examples/son-isik/build.mjs
+ *   screenwords run examples/son-isik/build.js --project examples/son-isik --new
  */
-import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
-import { resolve, join } from 'node:path';
-
-const PORT = 47900;
-const BASE = `http://127.0.0.1:${PORT}`;
-const PROJECT_DIR = resolve('examples/son-isik');
-const HTML_PATH = join(PROJECT_DIR, 'son-isik.html');
-const MP4_PATH = join(PROJECT_DIR, 'son-isik.mp4');
-mkdirSync(PROJECT_DIR, { recursive: true });
-
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-const post = async (path, body) => {
-  const res = await fetch(`${BASE}${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body || {})
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || data.error) throw new Error(`${path} failed (${res.status}): ${JSON.stringify(data)}`);
-  return data;
-};
-const get = async path => {
-  const res = await fetch(`${BASE}${path}`);
-  if (!res.ok) throw new Error(`${path} HTTP ${res.status}`);
-  return res.json();
-};
-
 const FONT = "'Iowan Old Style', 'Palatino', Georgia, serif";
 const PALETTE = {
   paper: '#08141F',
@@ -415,194 +387,169 @@ function wordIdContaining(text, words) {
 }
 
 async function main() {
-  const srv = spawn('./target/release/screenwords', ['app', PROJECT_DIR, '--create', '--port', String(PORT)], { stdio: ['ignore', 'pipe', 'pipe'] });
-  srv.stderr.on('data', d => process.stderr.write(d));
-  for (let i = 0; i < 60; i++) {
-    try { await get('/api/summary'); break; } catch { await sleep(150); }
-  }
-  try {
-    await post('/api/frame', { width: 1080, height: 1920, fps: 30 });
+  await call('apply_edits', { edits: [{ tool: 'set_project_settings', arguments: { width: 1080, height: 1920, fps: 30 } }] });
 
-    const timeline = await get('/api/timeline');
-    for (const track of timeline.tracks || []) {
-      for (const item of track.items || []) {
-        if (item.kind === 'component') {
-          await post('/api/edit', { tool: 'remove_component', arguments: { instanceId: item.id } });
-        } else if (item.kind === 'audio') {
-          await post('/api/edit', { tool: 'remove_audio', arguments: { eventId: item.id } });
+  await call('apply_edits', {
+    label: 'cast',
+    edits: [{
+      tool: 'set_project_settings',
+      arguments: {
+        name: 'Son Işık',
+        cast: {
+          keeper: {
+            name: 'Nuri Bey',
+            kit: 'editorial',
+            style: 'flat',
+            hair: 'short',
+            beard: 'full',
+            age: 'elder',
+            outfit: 'robe',
+            shoes: 'boot',
+            skinColor: '#D8A87A',
+            hairColor: '#B9B5AD',
+            eyeColor: '#2A2E34',
+            jacketColor: '#28455A',
+            shirtColor: '#E5D8B8',
+            pantsColor: '#1B2A36',
+            shoeColor: '#3A2B22',
+            accentColor: '#F0B45E'
+          }
         }
       }
+    }]
+  });
+
+  await call('set_theme', {
+    paper: PALETTE.paper,
+    ink: PALETTE.ink,
+    accent: PALETTE.accent,
+    accent2: PALETTE.accent2,
+    accentInk: PALETTE.accentInk,
+    look: {
+      preset: 'golden',
+      tone: { lift: 0.046, knee: 0.82, contrast: 0.24, split: 0.035 },
+      grade: { exposure: -0.08, contrast: 0.09, saturation: -0.08, warmth: 0.08 },
+      bloom: { threshold: 0.68, intensity: 0.68, radius: 0.38, halation: 0.42 },
+      lens: { chromatic: 1.20, distortion: 0.010, vignette: 0.28 },
+      grain: { amount: 0.075, size: 1.05, hold: 1, chroma: 0.12 }
     }
+  });
 
-    await post('/api/edit', {
-      label: 'cast',
-      edits: [{
-        tool: 'set_project_settings',
+  await call('apply_edits', {
+    label: 'transcript',
+    edits: [{
+      tool: 'author_transcript',
+      arguments: {
+        turns: LINES.map(text => ({ speaker: 'narrator', text })),
+        language: 'tr',
+        replace: true
+      }
+    }]
+  });
+
+  const synth = await call('synthesize_speech', { lang: 'tr', voice: 'M2', rate: 1.05 });
+  console.log(`speech: ${synth.durationSeconds.toFixed(2)}s`);
+
+  const spoken = await words();
+  const starts = LINES.map(line => firstWordOf(line, spoken).start);
+  const total = Math.ceil(Math.max(...spoken.map(w => w.end)) + 2.2);
+  const sceneBoundaries = [
+    0,
+    Math.max(0, starts[2] - 0.25),
+    Math.max(0, starts[4] - 1.20),
+    Math.max(0, starts[5] + 0.80),
+    Math.max(0, starts[6] + 1.60),
+    total
+  ];
+  const [s0, s1, s2, s3, s4, s5] = sceneBoundaries;
+  console.log(`film: ${total}s; scenes: ${sceneBoundaries.map(v => v.toFixed(2)).join(' → ')}`);
+
+  const sceneComponents = [
+    {
+      componentId: 'codeOverlay_opening',
+      start: s0, end: s1, zIndex: 10, bleed: true,
+      params: {
+        code: CODE_OPENING, colors: PALETTE, font: FONT, duration: s1 - s0,
+        title: 'SON IŞIK', subtitle: 'bir fenercinin son gecesi'
+      }
+    },
+    {
+      componentId: 'codeOverlay_stairs',
+      start: s1, end: s2, zIndex: 10, bleed: true,
+      params: { code: CODE_STAIRS, colors: PALETTE, font: FONT, duration: s2 - s1 }
+    },
+    {
+      componentId: 'codeOverlay_lamp',
+      start: s2, end: s3, zIndex: 10, bleed: true,
+      params: { code: CODE_LAMP, colors: PALETTE, font: FONT, duration: s3 - s2 }
+    },
+    {
+      componentId: 'codeOverlay_log',
+      start: s3, end: s4, zIndex: 10, bleed: true,
+      params: { code: CODE_LOG, colors: PALETTE, font: FONT, duration: s4 - s3, logText: 'Son ışık yandı.' }
+    },
+    {
+      componentId: 'codeOverlay_dawn',
+      start: s4, end: s5, zIndex: 10, bleed: true,
+      params: { code: CODE_DAWN, colors: PALETTE, font: FONT, duration: s5 - s4, endTitle: 'Son ışık, sabaha bırakıldı.' }
+    }
+  ];
+
+  const cameraComponents = [
+    { componentId: 'cameraPushIn', start: s0, end: s1, zIndex: 2, params: { amount: 0.05 } },
+    { componentId: 'cameraSway', start: s1, end: s2, zIndex: 2, params: { amount: 0.014 } },
+    { componentId: 'cameraPushIn', start: s2, end: s3, zIndex: 2, params: { amount: 0.065 } },
+    { componentId: 'cameraSway', start: s3, end: s4, zIndex: 2, params: { amount: 0.012 } },
+    { componentId: 'cameraPushIn', start: s4, end: s5, zIndex: 2, params: { amount: 0.055 } }
+  ];
+
+  const transitions = [s1, s2, s3, s4].map((at, i) => ({
+    componentId: 'transitionDipToColor',
+    start: Math.max(0, at - 0.24), end: at + 0.24, zIndex: 30, bleed: true,
+    params: { color: '#081826', strength: i === 3 ? 0.55 : 0.42 }
+  }));
+
+  await call('apply_edits', {
+    label: 'scenes',
+    edits: [
+      ...sceneComponents.map(c => ({ tool: 'add_component', arguments: c })),
+      ...cameraComponents.map(c => ({ tool: 'add_component', arguments: c })),
+      ...transitions.map(c => ({ tool: 'add_component', arguments: c })),
+      {
+        tool: 'add_component',
         arguments: {
-          name: 'Son Işık',
-          cast: {
-            keeper: {
-              name: 'Nuri Bey',
-              kit: 'editorial',
-              style: 'flat',
-              hair: 'short',
-              beard: 'full',
-              age: 'elder',
-              outfit: 'robe',
-              shoes: 'boot',
-              skinColor: '#D8A87A',
-              hairColor: '#B9B5AD',
-              eyeColor: '#2A2E34',
-              jacketColor: '#28455A',
-              shirtColor: '#E5D8B8',
-              pantsColor: '#1B2A36',
-              shoeColor: '#3A2B22',
-              accentColor: '#F0B45E'
-            }
+          componentId: 'kineticWords',
+          start: 0, end: total, zIndex: 60,
+          position: { x: 0.5, y: 0.87 },
+          params: {
+            size: 44,
+            activeColor: PALETTE.ink,
+            emphasis: ['fener', 'ışık', 'kırmızısı', 'sürecek'],
+            emphasisColor: PALETTE.accent,
+            fontFamily: FONT,
+            speakerColors: { narrator: PALETTE.ink }
           }
         }
-      }]
-    });
-
-    await post('/api/theme', {
-      paper: PALETTE.paper,
-      ink: PALETTE.ink,
-      accent: PALETTE.accent,
-      accent2: PALETTE.accent2,
-      accentInk: PALETTE.accentInk,
-      look: {
-        preset: 'golden',
-        tone: { lift: 0.046, knee: 0.82, contrast: 0.24, split: 0.035 },
-        grade: { exposure: -0.08, contrast: 0.09, saturation: -0.08, warmth: 0.08 },
-        bloom: { threshold: 0.68, intensity: 0.68, radius: 0.38, halation: 0.42 },
-        lens: { chromatic: 1.20, distortion: 0.010, vignette: 0.28 },
-        grain: { amount: 0.075, size: 1.05, hold: 1, chroma: 0.12 }
       }
-    });
+    ]
+  });
 
-    await post('/api/edit', {
-      label: 'transcript',
-      edits: [{
-        tool: 'author_transcript',
-        arguments: {
-          turns: LINES.map(text => ({ speaker: 'narrator', text })),
-          language: 'tr',
-          replace: true
-        }
-      }]
-    });
-
-    const synth = await post('/api/synthesize', { lang: 'tr', voice: 'M2', rate: 1.05 });
-    console.log(`speech: ${synth.durationSeconds.toFixed(2)}s`);
-
-    const words = (await get('/api/words')).words || [];
-    const starts = LINES.map(line => firstWordOf(line, words).start);
-    const total = Math.ceil(Math.max(...words.map(w => w.end)) + 2.2);
-    const sceneBoundaries = [
-      0,
-      Math.max(0, starts[2] - 0.25),
-      Math.max(0, starts[4] - 1.20),
-      Math.max(0, starts[5] + 0.80),
-      Math.max(0, starts[6] + 1.60),
-      total
-    ];
-    const [s0, s1, s2, s3, s4, s5] = sceneBoundaries;
-    console.log(`film: ${total}s; scenes: ${sceneBoundaries.map(v => v.toFixed(2)).join(' → ')}`);
-
-    const sceneComponents = [
-      {
-        componentId: 'codeOverlay_opening',
-        start: s0, end: s1, zIndex: 10, bleed: true,
-        params: {
-          code: CODE_OPENING, colors: PALETTE, font: FONT, duration: s1 - s0,
-          title: 'SON IŞIK', subtitle: 'bir fenercinin son gecesi'
-        }
-      },
-      {
-        componentId: 'codeOverlay_stairs',
-        start: s1, end: s2, zIndex: 10, bleed: true,
-        params: { code: CODE_STAIRS, colors: PALETTE, font: FONT, duration: s2 - s1 }
-      },
-      {
-        componentId: 'codeOverlay_lamp',
-        start: s2, end: s3, zIndex: 10, bleed: true,
-        params: { code: CODE_LAMP, colors: PALETTE, font: FONT, duration: s3 - s2 }
-      },
-      {
-        componentId: 'codeOverlay_log',
-        start: s3, end: s4, zIndex: 10, bleed: true,
-        params: { code: CODE_LOG, colors: PALETTE, font: FONT, duration: s4 - s3, logText: 'Son ışık yandı.' }
-      },
-      {
-        componentId: 'codeOverlay_dawn',
-        start: s4, end: s5, zIndex: 10, bleed: true,
-        params: { code: CODE_DAWN, colors: PALETTE, font: FONT, duration: s5 - s4, endTitle: 'Son ışık, sabaha bırakıldı.' }
-      }
-    ];
-
-    const cameraComponents = [
-      { componentId: 'cameraPushIn', start: s0, end: s1, zIndex: 2, params: { amount: 0.05 } },
-      { componentId: 'cameraSway', start: s1, end: s2, zIndex: 2, params: { amount: 0.014 } },
-      { componentId: 'cameraPushIn', start: s2, end: s3, zIndex: 2, params: { amount: 0.065 } },
-      { componentId: 'cameraSway', start: s3, end: s4, zIndex: 2, params: { amount: 0.012 } },
-      { componentId: 'cameraPushIn', start: s4, end: s5, zIndex: 2, params: { amount: 0.055 } }
-    ];
-
-    const transitions = [s1, s2, s3, s4].map((at, i) => ({
-      componentId: 'transitionDipToColor',
-      start: Math.max(0, at - 0.24), end: at + 0.24, zIndex: 30, bleed: true,
-      params: { color: '#081826', strength: i === 3 ? 0.55 : 0.42 }
-    }));
-
-    await post('/api/edit', {
-      label: 'scenes',
-      edits: [
-        ...sceneComponents.map(c => ({ tool: 'add_component', arguments: c })),
-        ...cameraComponents.map(c => ({ tool: 'add_component', arguments: c })),
-        ...transitions.map(c => ({ tool: 'add_component', arguments: c })),
-        {
-          tool: 'add_component',
-          arguments: {
-            componentId: 'kineticWords',
-            start: 0, end: total, zIndex: 60,
-            position: { x: 0.5, y: 0.87 },
-            params: {
-              size: 44,
-              activeColor: PALETTE.ink,
-              emphasis: ['fener', 'ışık', 'kırmızısı', 'sürecek'],
-              emphasisColor: PALETTE.accent,
-              fontFamily: FONT,
-              speakerColors: { narrator: PALETTE.ink }
-            }
-          }
-        }
-      ]
-    });
-
-    await post('/api/edit', {
-      label: 'sound',
-      edits: [
-        { tool: 'add_music', arguments: { mood: 'calm', gainDB: -6.5 } },
-        { tool: 'add_sound', arguments: { kind: 'whoosh', start: { wordId: wordIdContaining('rüzgâr', words) }, gainDB: -8 } },
-        { tool: 'add_sound', arguments: { kind: 'tick', start: { wordId: wordIdContaining('lamba', words) }, gainDB: -7 } },
-        { tool: 'add_sound', arguments: { kind: 'shimmer', start: { wordId: wordIdContaining('ışık', words) }, gainDB: -6 } },
-        { tool: 'add_sound', arguments: { kind: 'rise', start: { wordId: wordIdContaining('kırmızısı', words) }, gainDB: -6.5 } }
-      ]
-    });
-  } finally {
-    srv.kill('SIGTERM');
-    await new Promise(resolve => srv.once('close', resolve));
+  await call('apply_edits', {
+    label: 'sound',
+    edits: [
+      { tool: 'add_music', arguments: { mood: 'calm', gainDB: -6.5 } },
+      { tool: 'add_sound', arguments: { kind: 'whoosh', start: { wordId: wordIdContaining('rüzgâr', spoken) }, gainDB: -8 } },
+      { tool: 'add_sound', arguments: { kind: 'tick', start: { wordId: wordIdContaining('lamba', spoken) }, gainDB: -7 } },
+      { tool: 'add_sound', arguments: { kind: 'shimmer', start: { wordId: wordIdContaining('ışık', spoken) }, gainDB: -6 } },
+      { tool: 'add_sound', arguments: { kind: 'rise', start: { wordId: wordIdContaining('kırmızısı', spoken) }, gainDB: -6.5 } }
+    ]
+  });
+  const exp = await call('export_html', {});
+  console.log('HTML:', exp.path);
+  if (!args.includes('--no-mp4')) {
+  const mp4 = await call('render_video', { wait: true });
+  console.log('MP4:', mp4.path, `(${(mp4.bytes / 1048576).toFixed(2)} MB)`);
   }
-
-  const html = spawnSync('./target/release/screenwords', ['render', PROJECT_DIR, '--out', HTML_PATH], { stdio: 'inherit' });
-  if (html.status !== 0) throw new Error(`screenwords render failed (${html.status})`);
-
-  if (!process.argv.includes('--no-mp4')) {
-    const mp4 = spawnSync('./target/release/screenwords', ['render', HTML_PATH, '--out', MP4_PATH], { stdio: 'inherit' });
-    if (mp4.status !== 0) throw new Error(`screenwords render (mp4) failed (${mp4.status})`);
-  }
-  console.log(`HTML: ${HTML_PATH}`);
-  if (!process.argv.includes('--no-mp4')) console.log(`MP4:  ${MP4_PATH}`);
 }
 
-main().catch(err => { console.error(err); process.exit(1); });
+await main();

@@ -97,6 +97,14 @@ Usage:
       embedded fonts, and golden: what every component and the sample film
       draw, against the record in tests/golden; tools: the tool surface
       against its record. Runs in headless Chrome.
+  screenwords run <script.js> --project DIR [--new] [--format=16:9] [args...]
+      Build a film from a script: JavaScript run in the binary's own Chrome,
+      where `await call(tool, arguments)` is any tool applied to the bundle,
+      `await words()` the film's words [{id, start, end, text, speaker?}], `await
+      read(path)` a file beside the script, `args` what follows here, and
+      console.log prints. --new starts from a blank project even when one
+      is there (9:16 unless --format=16:9); without it a missing bundle is
+      made and an existing one built on.
   screenwords setup [--whisper MODEL]...
       Fetch now what would otherwise be fetched on first use, so no render
       or alignment waits for a download: the pinned Chrome (about 200 MB)
@@ -165,6 +173,7 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         "check" => cmd_check(&args[1..]),
+        "run" => cmd_run(&args[1..]),
         "setup" => cmd_setup(&args[1..]),
         "dev" => cmd_dev(&args[1..]),
         "mcp" => cmd_mcp(),
@@ -781,6 +790,27 @@ fn cmd_check(args: &[String]) -> Result<ExitCode, String> {
         );
     }
     Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+}
+
+/// `run <script.js> --project DIR [--new] [--format=16:9] [args...]`.
+fn cmd_run(args: &[String]) -> Result<ExitCode, String> {
+    let Some(script) = args.first() else {
+        return Err("run needs a script".into());
+    };
+    let at = args.iter().position(|a| a == "--project").ok_or("run needs --project DIR")?;
+    let bundle = PathBuf::from(args.get(at + 1).ok_or("--project needs a bundle folder")?);
+    let own: Vec<String> = args.iter().enumerate().skip(1).filter(|(i, a)| *i != at && *i != at + 1 && !matches!(a.as_str(), "--new" | "--format=16:9" | "--format=9:16")).map(|(_, a)| a.clone()).collect();
+    let fresh = args.iter().any(|a| a == "--new");
+    if fresh {
+        for file in ["project.json", "revision.json"] {
+            let _ = std::fs::remove_file(bundle.join(file));
+        }
+    }
+    if !bundle.join("project.json").exists() {
+        screenwords::server::create_bundle(&bundle, !args.iter().any(|a| a == "--format=16:9"))?;
+    }
+    screenwords::script::run(Path::new(script), &bundle, &own, &|line| println!("{line}"))?;
+    Ok(ExitCode::SUCCESS)
 }
 
 /// `setup [--whisper MODEL]...`: fetches Chrome and the named models now.

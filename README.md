@@ -105,6 +105,7 @@ sw chapters examples/hello             # chapters + YouTube description
 sw validate some-package.swanim.zip    # lint a .swanim animation package
 sw tts "Merhaba dünya" --lang tr --out merhaba.wav   # --rate 0.6-1.5, 1 = calm narration
 sw check examples/hello                # one verdict before rendering: ok, or the problems
+sw run examples/story/build.js --project examples/story --new --format=16:9   # a film built by a script
 sw tools                               # the tool surface and its version, as JSON
 ```
 
@@ -174,6 +175,14 @@ with no voice or timed where the voice is silent, a level that would clip.
 loud under the voice) do not; a pipeline with no person in it renders and
 publishes on `ok` alone.
 
+**A film can be a script.** `sw run build.js --project DIR` runs JavaScript in
+the binary's own Chrome: `await call(tool, arguments)` is any tool applied to
+the bundle, `await words()` the words with their times once the voice is in.
+The four narrated examples ([story](examples/story/build.js),
+[tale](examples/tale/build.js), [podcast](examples/podcast/build.js),
+[son-isik](examples/son-isik/build.js)) are built this way, voice and MP4
+included, with nothing but the binary.
+
 **Templates are data.** `start_from_template` lays a recurring format onto a
 fresh project: beats in order, a chapter per beat, captions, music. The
 built-in formats are in [`src/assets/templates.json`](src/assets/templates.json);
@@ -216,6 +225,7 @@ screenshots above.
 | `tts` | On-device ONNX voices (English Phonon, Turkish Ahenk Cep and Antalia-2 Mini) + alignment |
 | `whisper` / `align` | Hearing a recording (Whisper, run here: log-mel, greedy decoding, word times from cross-attention) and laying what was heard onto the written words |
 | `fetch` | The pinned Chrome and the speech models, fetched once by the binary |
+| `script` | `screenwords run`: a film built by a JavaScript program calling the tools |
 | `chrome` | Headless Chrome driven over its DevTools protocol: the WebSocket client, a page, the film's stage |
 | `mp4` / `mux` / `media` | The render: frames and sound encoded in the page, the MP4 written here; audio and footage read through Chrome's codecs |
 | `loudness` | EBU R 128 loudness, true peak, look-ahead limiter |

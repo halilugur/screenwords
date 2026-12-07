@@ -24,17 +24,17 @@ examples/*/*.wav
 .claude/
 .zcode/
 
-# Built by examples/podcast/build.mjs (the narration is embedded, ~9 MB)
+# Built by examples/podcast/build.js (the narration is embedded, ~9 MB)
 examples/podcast/project.json
 examples/podcast/revision.json
 
-# Built by examples/story/build.mjs
+# Built by examples/story/build.js
 examples/story/project.json
 examples/story/revision.json
-# Built by examples/tale/build.mjs
+# Built by examples/tale/build.js
 examples/tale/project.json
 examples/tale/revision.json
 
-# Built by examples/son-isik/build.mjs
+# Built by examples/son-isik/build.js
 examples/son-isik/project.json
 examples/son-isik/revision.json

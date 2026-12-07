@@ -4,39 +4,13 @@
  * the gate, returns a child's dropped book in the market, learns in the
  * library how knowledge grows like a tree, and leaves one night.
  *
- *   cargo build --release && node examples/tale/build.mjs
+ *   screenwords run examples/tale/build.js --project examples/tale --new --format=16:9
  *
  * Project data only: the cast (robes, turbans, an elder, a child), the
  * lines as turns, one voice per speaker, and one `story` component whose
  * places are described from scenery parts. People turn side-on while they
  * walk or act together (view: 'auto'); speech shows in bubbles.
  */
-import { spawn } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
-import { resolve } from 'node:path';
-
-const PORT = 47895;
-const BASE = `http://127.0.0.1:${PORT}`;
-const PROJECT_DIR = resolve('examples/tale');
-mkdirSync(PROJECT_DIR, { recursive: true });
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-
-async function post(path, body) {
-  const res = await fetch(`${BASE}${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body || {})
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || data.error) throw new Error(`${path} failed (${res.status}): ${JSON.stringify(data)}`);
-  return data;
-}
-async function get(path) {
-  const res = await fetch(`${BASE}${path}`);
-  if (!res.ok) throw new Error(`${path} HTTP ${res.status}`);
-  return res.json();
-}
-
 const CAST = {
   traveller: {
     name: 'Yolcu', kit: 'editorial', hair: 'short', beard: 'full', outfit: 'robe', hat: 'turban', shoes: 'boot',
@@ -151,36 +125,26 @@ const SCENES = [
 ];
 
 async function main() {
-  const srv = spawn('./target/release/screenwords', ['app', PROJECT_DIR, '--create', '--port', String(PORT)], { stdio: ['ignore', 'pipe', 'pipe'] });
-  srv.stderr.on('data', d => process.stderr.write(d));
-  for (let i = 0; i < 50; i++) { try { await get('/api/summary'); break; } catch { await sleep(150); } }
-  try {
-    await post('/api/frame', { width: 1920, height: 1080, fps: 30 });
-    for (const tr of (await get('/api/timeline')).tracks || []) {
-      for (const it of tr.items || []) if (it.kind === 'component') await post('/api/edit', { tool: 'remove_component', arguments: { id: it.id } });
-    }
-    await post('/api/edit', { tool: 'set_project_settings', arguments: { name: 'Bilgi Ağacı', cast: CAST } });
-    await post('/api/edit', { tool: 'author_transcript', arguments: { turns: TURNS.map(([speaker, text, gap]) => (gap == null ? { speaker, text } : { speaker, text, gap })), language: 'tr', replace: true } });
-    const synth = await post('/api/synthesize', { lang: 'tr', voice: 'M3', voices: VOICES, bed: 'ambient' });
-    console.log('speech:', synth.durationSeconds.toFixed(2) + 's');
-    const words = (await get('/api/words')).words || [];
-    const total = Math.ceil(Math.max(...words.map(w => w.end)) + 2);
-    await post('/api/edit', {
-      label: 'tale',
-      edits: [
-        { tool: 'add_component', arguments: { componentId: 'story', start: 0, end: total, zIndex: 5, params: { scenes: SCENES, view: 'auto', bubbles: true } } },
-        { tool: 'add_component', arguments: { componentId: 'kineticWords', start: 0, end: total, zIndex: 20, position: { x: 0.5, y: 0.92 }, params: { fontFamily: "'Space Grotesk', sans-serif", speakerColors: { narrator: '#F8FAFC', traveller: '#F2C14E', master: '#8AB6D6', child: '#F28B82' } } } }
-      ]
-    });
-    const exp = await post('/api/export', {});
-    console.log('HTML:', exp.path);
-    if (!process.argv.includes('--no-mp4')) {
-      const mp4 = await post('/api/render-mp4', {});
-      console.log('MP4:', mp4.path, `(${(mp4.bytes / 1048576).toFixed(2)} MB)`);
-    }
-  } finally {
-    srv.kill('SIGTERM');
+  await call('apply_edits', { edits: [{ tool: 'set_project_settings', arguments: { width: 1920, height: 1080, fps: 30 } }] });
+  await call('apply_edits', { edits: [{ tool: 'set_project_settings', arguments: { name: 'Bilgi Ağacı', cast: CAST } }] });
+  await call('apply_edits', { edits: [{ tool: 'author_transcript', arguments: { turns: TURNS.map(([speaker, text, gap]) => (gap == null ? { speaker, text } : { speaker, text, gap })), language: 'tr', replace: true } }] });
+  const synth = await call('synthesize_speech', { lang: 'tr', voice: 'M3', voices: VOICES, bed: 'ambient' });
+  console.log('speech:', synth.durationSeconds.toFixed(2) + 's');
+  const spoken = await words();
+  const total = Math.ceil(Math.max(...spoken.map(w => w.end)) + 2);
+  await call('apply_edits', {
+    label: 'tale',
+    edits: [
+      { tool: 'add_component', arguments: { componentId: 'story', start: 0, end: total, zIndex: 5, params: { scenes: SCENES, view: 'auto', bubbles: true } } },
+      { tool: 'add_component', arguments: { componentId: 'kineticWords', start: 0, end: total, zIndex: 20, position: { x: 0.5, y: 0.92 }, params: { fontFamily: "'Space Grotesk', sans-serif", speakerColors: { narrator: '#F8FAFC', traveller: '#F2C14E', master: '#8AB6D6', child: '#F28B82' } } } }
+    ]
+  });
+  const exp = await call('export_html', {});
+  console.log('HTML:', exp.path);
+  if (!args.includes('--no-mp4')) {
+    const mp4 = await call('render_video', { wait: true });
+    console.log('MP4:', mp4.path, `(${(mp4.bytes / 1048576).toFixed(2)} MB)`);
   }
 }
 
-main().catch(err => { console.error(err); process.exit(1); });
+await main();

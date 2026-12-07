@@ -573,7 +573,7 @@ landscape (one row up to four), up to six; the live seat is lit with a
 level meter. Add `kineticWords` for captions — `speakerColors: { cast:
 '#hex' }` colours each speaker's words, `speakerLabels: true` names them,
 and a phrase never mixes two speakers.
-[`examples/podcast/build.mjs`](examples/podcast/build.mjs) is a complete
+[`examples/podcast/build.js`](examples/podcast/build.js) is a complete
 four-speaker episode.
 
 The same direction is available to code overlays: `sw.character(ctx, { cast,
