@@ -1278,17 +1278,7 @@ function updateStageAndPlayhead() {
 }
 
 /* Universal Editor Visual Engine */
-const editorParticles = [];
-for (let i = 0; i < 48; i++) {
-  editorParticles.push({
-    x: Math.random() * 1080,
-    y: Math.random() * 1920,
-    r: 1.2 + Math.random() * 2.4,
-    speed: 12 + Math.random() * 28,
-    alpha: 0.15 + Math.random() * 0.45,
-    seed: Math.random() * 100
-  });
-}
+const editorParticles = swAmbientSpecks();
 
 const editorImgCache = {};
 function getEditorImage(src) {

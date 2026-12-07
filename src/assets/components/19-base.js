@@ -1578,9 +1578,11 @@ function sharedPostFX(ctx, W, H, time, comps, canvas) {
       const amt = Math.sin(prog * Math.PI);
       if (amt > 0.03) {
         ctx.save();
+        /* torn anew every 60th of a second, and the same way at the same time */
+        const tick = Math.round(time * 60) * 21;
         for (let i = 0; i < 7; i++) {
-          const gy = Math.random() * H, gh = 20 + Math.random() * 70;
-          const off = (Math.random() * 2 - 1) * 110 * amt;
+          const gy = hash01(tick + i * 3 + 1) * H, gh = 20 + hash01(tick + i * 3 + 2) * 70;
+          const off = (hash01(tick + i * 3 + 3) * 2 - 1) * 110 * amt;
           ctx.drawImage(canvas,
             0, gy / H * canvas.height, canvas.width, gh / H * canvas.height,
             off, gy, W, gh);

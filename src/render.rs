@@ -606,6 +606,18 @@ mod tests {
     }
 
     #[test]
+    fn nothing_drawn_is_left_to_chance() {
+        // A film renders the same twice: what looks random (specks, a torn
+        // picture) is read off the time or a fixed seed, never Math.random —
+        // the ambient specks and the glitch transition once were, and came
+        // out different on every render.
+        assert!(!COMPONENTS.contains("Math.random"), "the component library draws something by chance");
+        for (page, name) in [(include_str!("assets/player.html"), "player"), (include_str!("assets/editor.html"), "editor")] {
+            assert!(page.contains(" = swAmbientSpecks();"), "the {name} makes specks of its own");
+        }
+    }
+
+    #[test]
     fn a_throwing_code_overlay_cannot_abort_the_frame() {
         // User code runs inside try, so one bad overlay skips only itself.
         let call = COMPONENTS.find("c._compiled(ctx,").expect("code overlays are called");

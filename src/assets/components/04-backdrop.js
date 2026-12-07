@@ -948,6 +948,24 @@ function sbFlatStage(ctx, W, H) {
   ctx.fillRect(0, 0, W, H);
 }
 
+/* The ambient specks a background may drift across the frame: the same 48
+   on every load (read off a fixed sequence, not chance), so a film renders
+   the same twice and the editor shows what the render will. */
+function swAmbientSpecks() {
+  const specks = [];
+  for (let i = 0; i < 48; i++) {
+    specks.push({
+      x: hash01(i * 6 + 1) * 1080,
+      y: hash01(i * 6 + 2) * 1920,
+      r: 1.2 + hash01(i * 6 + 3) * 2.4,
+      speed: 12 + hash01(i * 6 + 4) * 28,
+      alpha: 0.15 + hash01(i * 6 + 5) * 0.45,
+      seed: hash01(i * 6 + 6) * 100
+    });
+  }
+  return specks;
+}
+
 function sharedBackground(ctx, W, H, time, scene, particles) {
   const params = (scene && scene.params) || {};
 
