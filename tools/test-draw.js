@@ -13,7 +13,7 @@
  * with the failing check's message.
  */
 const dir = join('src', 'assets', 'components');
-const src = ['00-registry.js', '01-catalog.js', '02-helpers.js', '02a-vector.js', '02b-figure.js', '02c-toon.js', '02d-kit.js', '02e-conversation.js', '02f-sets.js', '02g-story.js', '02h-fx.js', '02i-scenery.js', '02j-profile.js', '02k-objects.js']
+const src = ['00-registry.js', '01-catalog.js', '02-helpers.js', '02a-vector.js', '02b-figure.js', '02c-toon.js', '02d-kit.js', '02e-conversation.js', '02f-sets.js', '02g-story.js', '02h-fx.js', '02i-scenery.js', '02j-profile.js', '02k-objects.js', '02l-space.js']
   .map(f => readFileSync(join(dir, f), 'utf8')).join('\n');
 /* A recording stand-in for the canvas: every coordinate handed to it must
    be finite (canvas silently drops NaN geometry, so a NaN shows up as a
@@ -93,6 +93,42 @@ function check(name, ok, detail) {
   const implicit = swParsePath('M0 0 10 0 10 10');
   check('implicit lineto after moveto', near(implicit[0].len, 20, 1e-9));
   check('pathLength sums subpaths', near(SWDraw.pathLength('M0 0 H10 M0 5 H20'), 30, 1e-9));
+}
+
+// A place with depth: distance makes things smaller and nearer the horizon,
+// what is described last is not what is drawn last, and stairs climb.
+{
+  const c = new MockCtx();
+  const s = SWDraw.space(c, { W: 1080, H: 1920, horizon: 0.4, front: 0.9, depth: 1000 });
+  const near = s.at(200, 0, 0), far = s.at(200, 1000, 0), farther = s.at(200, 9000, 0);
+  check('space: the front line is where it was put', near.y === 0.9 * 1920 && near.scale === 1, JSON.stringify(near));
+  check('space: twice the eye\'s distance away, half as large', near.scale === 1 && Math.abs(far.scale - 0.5) < 1e-9, far.scale);
+  check('space: the ground climbs to the horizon and never passes it', far.y < near.y && farther.y < far.y && farther.y > 0.4 * 1920, [near.y, far.y, farther.y].join(' '));
+  check('space: what is left of the middle draws toward it with distance', far.x > near.x && far.x < 540 && farther.x > far.x, [near.x, far.x, farther.x].join(' '));
+  check('space: height shrinks with distance too', near.y - s.at(200, 0, 100).y === 100 && Math.abs(far.y - s.at(200, 1000, 100).y - 50) < 1e-9);
+  const order = [];
+  s.thing({ x: 0, z: 100 }, () => order.push('near'));
+  s.thing({ x: 0, z: 900 }, () => order.push('far'));
+  s.thing({ x: 0, z: 500 }, () => order.push('middle'));
+  s.paint();
+  check('space: far things are painted first', order.join(' ') === 'far middle near', order.join(' '));
+  const st = s.stairs({ x: 540, z: 200, steps: 5, rise: 40, run: 80, dir: 'back' });
+  check('space: stairs going back climb and recede', st.step(0).y === 40 && st.step(4).y === 200 && st.step(4).z > st.step(0).z && st.top === st.step(4), JSON.stringify([st.step(0), st.step(4)]));
+  const side = s.stairs({ x: 100, z: 300, steps: 3, rise: 30, run: 60, dir: 'right' });
+  check('space: stairs going across climb to the right', side.step(2).x > side.step(0).x && side.step(2).y === 90 && side.step(0).z === side.step(2).z);
+  const before = bad.length;
+  s.sky(['#123', '#456']); s.floor({ color: '#777', lines: 6 });
+  s.box({ x: 800, z: 400, w: 200, d: 200, h: 300, color: '#A55' });
+  s.figure(Object.assign({ scale: 2 }, st.step(2)));
+  s.paint();
+  check('space: a scene draws finite geometry with its saves balanced', bad.length === before && c.depth === 0, bad.slice(before, before + 3).join('; '));
+  const tall = f => f.feet.y - f.head.y;
+  const here = s.last;
+  s.figure({ x: 540, z: 0, scale: 2 }); s.paint();
+  check('space: a figure is as large as its distance makes it', here && Math.abs(tall(here) / tall(s.last) - s.at(0, st.step(2).z, 0).scale) < 1e-6, here ? tall(here) / tall(s.last) : 'no figure');
+  s.figure(Object.assign({ scale: 2 }, st.step(2))); s.paint();
+  const tread = s.at(st.step(2).x, st.step(2).z, st.step(2).y);
+  check('space: its feet are on the tread it was given', s.last && Math.abs(s.last.feet.y - tread.y) < 1e-6 && Math.abs(s.last.feet.x - tread.x) < 1e-6, s.last ? JSON.stringify([s.last.feet, tread]) : 'no figure');
 }
 
 // Trim: half of a 0..100 line ends at x = 50.
