@@ -69,7 +69,8 @@ function swSpace(ctx, o) {
       const g = ctx.createLinearGradient(0, 0, 0, hz);
       list.forEach((c, i) => g.addColorStop(list.length > 1 ? i / (list.length - 1) : 0, c));
       ctx.fillStyle = g;
-      ctx.fillRect(0, 0, W, hz + 1);
+      /* past the frame's edges: a camera move laid over the scene must not find them bare */
+      ctx.fillRect(-W, -H, W * 3, H + hz + 1);
     },
     /* The ground, from the bottom of the frame back to the horizon, taking
        the distance's colour as it goes; `lines` rules it across (each
@@ -81,7 +82,7 @@ function swSpace(ctx, o) {
       const g = ctx.createLinearGradient(0, hz, 0, H);
       g.addColorStop(0, far); g.addColorStop(1, near);
       ctx.fillStyle = g;
-      ctx.fillRect(0, hz, W, H - hz);
+      ctx.fillRect(-W, hz, W * 3, H * 2 - hz);
       const n = Math.round(ecClamp(ecN(f.lines, 0), 0, 40));
       if (n) {
         ctx.save();
@@ -91,7 +92,7 @@ function swSpace(ctx, o) {
           const y = at(0, i * every, 0).y;
           ctx.globalAlpha = 0.5 * k(i * every);
           ctx.lineWidth = Math.max(1, 3 * k(i * every));
-          ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(-W, y); ctx.lineTo(W * 2, y); ctx.stroke();
         }
         ctx.globalAlpha = 0.22; ctx.lineWidth = 2;
         for (let i = -n; i <= n; i++) {
@@ -107,9 +108,13 @@ function swSpace(ctx, o) {
       const depth = ecN(z, points.reduce((m, p) => m + ecN(p[1], 0), 0) / Math.max(1, points.length));
       later(depth, () => fill(points.map(p => at(p[0], p[1], p[2])), tone(color || '#888', depth)));
     },
-    /* An upright wall facing the eye: {x, z, w, h, color, y}. */
+    /* An upright wall facing the eye: {x, z, w, h, color, y}. Without x and
+       w it runs past both edges of the frame, without h past its top: the
+       back wall of a room. */
     wall(b) {
-      const x0 = ecN(b.x, 0), z = ecN(b.z, 0), y = ecN(b.y, 0), w = ecN(b.w, 200), h = ecN(b.h, 300);
+      const z = ecN(b.z, 0), y = ecN(b.y, 0), q = k(z) * zoom;
+      const x0 = ecN(b.x, camX + vx - (vx + W) / q), w = ecN(b.w, b.x == null ? 2 * (vx + W) / q : 200);
+      const h = ecN(b.h, (hz + (fy - hz) * k(z) + H) / q);
       later(z, () => fill([at(x0, z, y), at(x0 + w, z, y), at(x0 + w, z, y + h), at(x0, z, y + h)], tone(b.color || '#777', z)));
     },
     /* A block standing on the ground (or y above it): {x (its middle), z
@@ -141,12 +146,36 @@ function swSpace(ctx, o) {
       const n = Math.round(ecClamp(ecN(st.steps, 6), 1, 60)), rise = ecN(st.rise, 30), run = ecN(st.run, 60), width = ecN(st.width, 300);
       const x = ecN(st.x, W / 2), z = ecN(st.z, 0), dir = String(st.dir || 'back'), col = st.color || '#8A8F96';
       const treads = [];
-      for (let i = 0; i < n; i++) {
-        const shade = swShade(col, (i % 2 ? -0.03 : 0.03));
-        treads.push(dir === 'back'
-          ? space.box({ x, z: z + i * run, w: width, d: run, h: (i + 1) * rise, color: shade })
-          : space.box({ x: x + (dir === 'left' ? -1 : 1) * (i + 0.5) * run, z, w: run, d: width, h: (i + 1) * rise, color: shade }));
+      if (dir === 'back') {
+        for (let i = 0; i < n; i++) treads.push(space.box({ x, z: z + i * run, w: width, d: run, h: (i + 1) * rise, color: col }));
+        return { step: i => treads[Math.round(ecClamp(ecN(i, 0), 0, n - 1))], top: treads[n - 1] };
       }
+      /* Across: one solid seen from its long side — its stepped face to the
+         eye, a tread on every step and, where the eye can see them, the
+         risers between. */
+      const way = dir === 'left' ? -1 : 1, z1 = z + width, mid = camX + vx;
+      const edge = i => x + way * i * run;
+      for (let i = 0; i < n; i++) {
+        standOn(Math.min(edge(i), edge(i + 1)), Math.max(edge(i), edge(i + 1)), z, z1, (i + 1) * rise);
+        treads.push({ x: (edge(i) + edge(i + 1)) / 2, z: z + width / 2, y: (i + 1) * rise });
+      }
+      later(z + width / 2, () => {
+        const zc = z + width / 2;
+        /* the steps farthest from the middle of the picture first: a nearer one hides part of them */
+        const order = treads.map((_, i) => i).sort((a, b) => Math.abs(treads[b].x - mid) - Math.abs(treads[a].x - mid));
+        for (const i of order) {
+          const xa = edge(i), xb = edge(i + 1), y0 = i * rise, y1 = (i + 1) * rise;
+          if ((xa - mid) * way > 0) fill([at(xa, z, y0), at(xa, z1, y0), at(xa, z1, y1), at(xa, z, y1)], tone(col, zc, -0.2));
+          if (y1 < eye) fill([at(xa, z, y1), at(xb, z, y1), at(xb, z1, y1), at(xa, z1, y1)], tone(col, zc, 0.14));
+        }
+        /* the high end, when it is turned to the eye */
+        const end = edge(n);
+        if ((end - mid) * way < 0) fill([at(end, z, 0), at(end, z1, 0), at(end, z1, n * rise), at(end, z, n * rise)], tone(col, zc, -0.26));
+        const face = [at(edge(0), z, 0)];
+        for (let i = 0; i < n; i++) { face.push(at(edge(i), z, (i + 1) * rise)); face.push(at(edge(i + 1), z, (i + 1) * rise)); }
+        face.push(at(end, z, 0));
+        fill(face, tone(col, z, -0.07));
+      });
       return { step: i => treads[Math.round(ecClamp(ecN(i, 0), 0, n - 1))], top: treads[n - 1] };
     },
     /* The shadow a thing leaves where it touches the ground: {x, z, y, r}. */
