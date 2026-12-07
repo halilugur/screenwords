@@ -10,8 +10,8 @@
 //!   decoder), 16 guided flow steps per sentence, seven speaking styles,
 //!   48 kHz. See [`tr_cep`].
 //! - **tr** otherwise, when staged — Antalia-2 Mini (cloud0day3/
-//!   antalia-mini, Apache-2.0), a synthetic male voice exported by
-//!   `tools/export-antalia.py`: encoder, guided flow over log-mel, Vocos
+//!   antalia-mini, Apache-2.0), a synthetic male voice as four ONNX
+//!   graphs: encoder, guided flow over log-mel, Vocos
 //!   vocoder, 48 kHz, after its own normaliser ([`tr_normalize`]: numbers,
 //!   amounts, dates, initialisms, English and brand words). See [`tr_antalia`].
 //! - **31 languages** — Supertonic 3 (Supertone, OpenRAIL-M): duration

@@ -280,7 +280,7 @@ synthetic: label what it speaks as AI-generated.
 
 Turkish speaks Antalia-2 Mini by default, a male voice (Cep speaks when one of its styles is
 chosen), from
-[cloud0day3/antalia-mini](https://huggingface.co/cloud0day3/antalia-mini) (Apache-2.0): convert it
-once with `tools/export-antalia.py` into `tts-models/antalia` (about 50 MB, including its
-normaliser's data and the CMU Pronouncing Dictionary under its own BSD-style licence). Its voice is
+[cloud0day3/antalia-mini](https://huggingface.co/cloud0day3/antalia-mini) (Apache-2.0), as four
+ONNX graphs in `tts-models/antalia` (about 50 MB, including its normaliser's data and the CMU
+Pronouncing Dictionary under its own BSD-style licence): that folder is staged by copying it. Its voice is
 synthetic too.

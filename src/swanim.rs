@@ -11,7 +11,7 @@ use crate::zip;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-// --- Limits (kept in sync with validate_swanim.py) --------------------------------
+// --- Limits (the same as the app's own package validator) --------------------------------
 pub const MAX_CODE_BYTES: usize = 512 * 1024;
 pub const MIN_SIDE: i64 = 16;
 pub const MAX_SIDE: i64 = 4096;

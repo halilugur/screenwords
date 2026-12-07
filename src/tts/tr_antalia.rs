@@ -1,5 +1,5 @@
 //! Antalia-2 Mini (Turkish, a synthetic male voice): cloud0day3/antalia-mini
-//! (Apache-2.0) as the four ONNX graphs `tools/export-antalia.py` writes to
+//! (Apache-2.0) as four ONNX graphs (encoder, cond, flow, vocoder) staged in
 //! `tts-models/antalia`. The text is first normalised to its spoken form
 //! ([`super::tr_normalize`]); the encoder gives each symbol a feature and a
 //! log duration; each frame (93.75 Hz) takes its symbol's feature; `cond`
