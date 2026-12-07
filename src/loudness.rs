@@ -288,8 +288,13 @@ pub struct Levelled {
 /// high lowers the limit.
 pub fn level(pcm: &Pcm, loudness: f64, ceiling: f64) -> Levelled {
     let before = measure(pcm);
-    let (mut gain, mut limit) = (loudness - before.lufs, ceiling - 0.3);
     let mut out = pcm.clone();
+    // Nothing above the gate: there is no loudness to bring anywhere, and
+    // the gain that "reaches" the target would only raise the noise floor.
+    if before.lufs <= -70.0 {
+        return Levelled { pcm: out, gain_db: 0.0, limit_db: ceiling };
+    }
+    let (mut gain, mut limit) = (loudness - before.lufs, ceiling - 0.3);
     for _ in 0..3 {
         out = gain_and_limit(pcm, gain, (before.peak + gain > ceiling).then_some(limit), 3.0, 60.0);
         let after = measure(&out);
@@ -371,6 +376,10 @@ mod tests {
         // The limiter does not touch what is far from the peak.
         let untouched = levelled.pcm.channels[0][rate as usize] / pcm.channels[0][rate as usize];
         assert!((20.0 * (untouched as f64).log10() - levelled.gain_db).abs() < 0.01);
+        // A film with nothing to hear is left alone: no gain turns its hiss into sound.
+        let hiss = Pcm { channels: vec![(0..rate as usize * 2).map(|i| if i % 2 == 0 { 0.00002 } else { -0.00002 }).collect()], rate };
+        let left = level(&hiss, -14.0, -1.5);
+        assert_eq!((left.gain_db, &left.pcm), (0.0, &hiss));
         // A sound that fits needs no limiter: it is the same wave, louder.
         let calm = Pcm { channels: vec![sine(440.0, 0.05, 3.0, rate)], rate };
         let up = level(&calm, -20.0, -1.0);
