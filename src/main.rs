@@ -66,7 +66,8 @@ Usage:
       export_subtitles of the edited transcript.
   screenwords check-voice <audio>... (--text T | --text-file F) [--language tr]
                  [--model base] [--say-as FILE.json] [--heard-out FILE.json]
-      Hear a recording with Whisper and compare it to the text it reads:
+      Hear a recording with Whisper (run here; the model is fetched on its
+      first use) and compare it to the text it reads:
       prints JSON {seconds, wordsPerSecond, pitchSpread (semitones: flat near
       2, lively above 3), coverage, largeDifferences, differenceCount,
       differences [{index, written, said?, heard, agreement, distance}]}, the
@@ -96,6 +97,11 @@ Usage:
       embedded fonts, and golden: what every component and the sample film
       draw, against the record in tests/golden; tools: the tool surface
       against its record. Runs in headless Chrome.
+  screenwords setup [--whisper MODEL]...
+      Fetch now what would otherwise be fetched on first use, so no render
+      or alignment waits for a download: the pinned Chrome (about 200 MB)
+      and, for each --whisper (tiny, base, small, medium, large-v3), that
+      Whisper model. Everything lands in ~/.screenwords (SCREENWORDS_HOME).
   screenwords tools
       The tool surface as JSON: {toolsVersion, tools: {name: [arguments]},
       edits: [the tools apply_edits takes]}.
@@ -159,6 +165,7 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         "check" => cmd_check(&args[1..]),
+        "setup" => cmd_setup(&args[1..]),
         "dev" => cmd_dev(&args[1..]),
         "mcp" => cmd_mcp(),
         "call" => cmd_call(&args[1..]),
@@ -199,7 +206,7 @@ fn cmd_check_voice(args: &[String]) -> Result<ExitCode, String> {
     // (large differences, off the natural pace, -pitch spread): smallest is best.
     let mut ranked: Vec<((usize, bool, f64), Value, Vec<screenwords::align::Heard>)> = Vec::new();
     for audio in &takes {
-        let heard = screenwords::align::run_whisper(Path::new(audio), &language, &model)?;
+        let heard = screenwords::whisper::hear(Path::new(audio), &language, &model)?;
         let (_, stats, differences) = screenwords::align::check(&script, &say_as, &heard);
         let (samples, rate) = screenwords::server::audio_samples(Path::new(audio))?;
         let seconds = screenwords::audio::speaking_seconds(&samples, rate);
@@ -774,6 +781,26 @@ fn cmd_check(args: &[String]) -> Result<ExitCode, String> {
         );
     }
     Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+}
+
+/// `setup [--whisper MODEL]...`: fetches Chrome and the named models now.
+fn cmd_setup(args: &[String]) -> Result<ExitCode, String> {
+    let chrome = screenwords::chrome::ensure_chrome()?;
+    println!("Chrome: {}", chrome.display());
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--whisper" => {
+                i += 1;
+                let model = args.get(i).ok_or("--whisper needs a model name")?;
+                screenwords::whisper::Whisper::load(model)?;
+                println!("Whisper {model}: {}", screenwords::whisper::model_dir(model).display());
+            }
+            other => return Err(format!("setup does not know '{other}'")),
+        }
+        i += 1;
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// `dev <script> [args]`: one of the repository's upkeep scripts.

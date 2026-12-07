@@ -56,6 +56,7 @@ pub mod templates;
 pub mod theme;
 pub mod tts;
 pub mod ui;
+pub mod whisper;
 pub mod zip;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -214,6 +214,8 @@ screenshots above.
 | `server` / `ui` / `render` | MCP server, web editor, shared animated renderer |
 | `theme` / `look` | The palette and the film look: document data the renderer finishes every frame with |
 | `tts` | On-device ONNX voices (English Phonon, Turkish Ahenk Cep and Antalia-2 Mini) + alignment |
+| `whisper` / `align` | Hearing a recording (Whisper, run here: log-mel, greedy decoding, word times from cross-attention) and laying what was heard onto the written words |
+| `fetch` | The pinned Chrome and the speech models, fetched once by the binary |
 | `chrome` | Headless Chrome driven over its DevTools protocol: the WebSocket client, a page, the film's stage |
 | `mp4` / `mux` / `media` | The render: frames and sound encoded in the page, the MP4 written here; audio and footage read through Chrome's codecs |
 | `loudness` | EBU R 128 loudness, true peak, look-ahead limiter |
@@ -236,6 +238,10 @@ fails if the editor and player ever drift apart.
   and a browser update changes nothing. `CHROME_PATH` names another Chrome,
   `SCREENWORDS_CHROME=system` uses the system's own, `CHROME_FLAGS` adds
   flags such as `--no-sandbox` in a container. No Node, no ffmpeg
+- Speech recognition for word timing (`align_transcript`, `check-voice`) is
+  Whisper run in the binary: the model named is fetched once into
+  `~/.screenwords/models` (small: about 970 MB). `screenwords setup --whisper
+  small` fetches Chrome and a model ahead of time
 - TTS models (~1 GB English/Turkish) are staged into `tts-models/` on first
   synthesis — nothing is committed
 

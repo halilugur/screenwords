@@ -12,7 +12,6 @@
 //! spans its first to its last letter.
 
 use crate::json::Value;
-use std::path::Path;
 
 /// A heard word: its text and its start / end in seconds.
 pub type Heard = (String, f64, f64);
@@ -347,8 +346,9 @@ pub fn spoken_form(word: &str, say_as: &[(String, String)]) -> String {
         .unwrap_or_else(|| word.to_string())
 }
 
-/// Heard words from a Whisper JSON result (`segments[].words[]` with
-/// `word`, `start`, `end`, as `whisper --word_timestamps True` writes).
+/// Heard words from a Whisper JSON result of another recognizer's making
+/// (`segments[].words[]` with `word`, `start`, `end`, as OpenAI's `whisper
+/// --word_timestamps True` writes).
 pub fn whisper_words(json: &Value) -> Vec<Heard> {
     let mut out = Vec::new();
     for seg in json.get("segments").and_then(Value::as_array).into_iter().flatten() {
@@ -360,44 +360,6 @@ pub fn whisper_words(json: &Value) -> Vec<Heard> {
         }
     }
     out
-}
-
-/// Runs the local Whisper (`pip install openai-whisper`) on `audio` with word
-/// timestamps and returns what it heard. `model` is a Whisper model name
-/// (tiny, base, small, medium, large-v3); the language is given so a short
-/// clip is not misdetected.
-pub fn run_whisper(audio: &Path, language: &str, model: &str) -> Result<Vec<Heard>, String> {
-    let out_dir = std::env::temp_dir().join(format!(
-        "screenwords-whisper-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
-    ));
-    std::fs::create_dir_all(&out_dir).map_err(|e| format!("temp dir: {e}"))?;
-    let status = std::process::Command::new("whisper")
-        .arg(audio)
-        .args(["--model", model, "--language", language, "--word_timestamps", "True", "--output_format", "json", "--fp16", "False", "--verbose", "False", "--output_dir"])
-        .arg(&out_dir)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .output();
-    let output = match status {
-        Ok(o) => o,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let _ = std::fs::remove_dir_all(&out_dir);
-            return Err("the `whisper` command is not installed (pip install openai-whisper), or pass words [{text, start, end}] from another recognizer".into());
-        }
-        Err(e) => return Err(format!("whisper: {e}")),
-    };
-    let stem = audio.file_stem().and_then(|s| s.to_str()).unwrap_or("audio");
-    let json_path = out_dir.join(format!("{stem}.json"));
-    let result = std::fs::read_to_string(&json_path);
-    let _ = std::fs::remove_dir_all(&out_dir);
-    let text = result.map_err(|_| {
-        let err = String::from_utf8_lossy(&output.stderr);
-        format!("whisper wrote no result: {}", err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no output"))
-    })?;
-    let json = Value::parse(&text).map_err(|e| format!("whisper json: {e}"))?;
-    Ok(whisper_words(&json))
 }
 
 #[cfg(test)]
