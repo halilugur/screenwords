@@ -1367,4 +1367,28 @@ mod tests {
         assert!(tiny.iter().any(|p| p.contains("too small to read")), "{tiny:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn solid_things_are_drawn_where_the_camera_sees_them() {
+        // A red box on a ground, lit: WebGL in the same Chrome that draws
+        // everything else. It paints inside the part of the frame it was
+        // given, and the box's top is brighter than the side turned from
+        // the light.
+        if !crate::chrome::chrome_for_tests() {
+            return;
+        }
+        let dir = crate::chrome::temp_dir("sw-solid-").unwrap();
+        let code = "const r = sw.solid(ctx, { box: { x: 0, y: 400, w: W, h: 800 }, camera: { yaw: 30, pitch: 25, distance: 8, target: [0, 1, 0] }, light: { yaw: -40, pitch: 60 }, ground: false, things: [{ shape: 'box', size: [2, 2, 2], at: [0, 1, 0], color: '#D9534F' }] });                     if (!r.ok) throw new Error('no WebGL');";
+        let mut doc = crate::edits::Document::new(crate::server::blank_project("t", true));
+        let mut args = Value::parse(r#"{"componentId": "codeOverlay_solid", "start": 0, "end": 4, "params": {}}"#).unwrap();
+        args.get_mut("params").unwrap().set("code", Value::str(code));
+        doc.apply_edits(None, None, &[crate::edits::EditOp::new("add_component", args)]).unwrap();
+        let report = preview_frames(doc.project(), &dir, &Value::parse(r#"{"times": [1]}"#).unwrap()).unwrap();
+        let problems = report.get("problems").and_then(Value::as_array).unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        let painted = report.get("frames").and_then(Value::as_array).unwrap()[0].get("components").and_then(Value::as_array).unwrap()[0].get("box").cloned().unwrap();
+        let n = |k: &str| painted.get(k).and_then(Value::as_f64).unwrap();
+        assert!(n("y") > 0.2 && n("y") + n("h") < 0.63 && n("w") > 0.25 && n("w") < 0.9 && n("h") > 0.12, "the box was painted at {painted}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -719,6 +719,67 @@ waist, straight standing legs with the feet on the ground, seated knees over
 the ankles); the character returns its skeleton as `joints` for such
 checks.
 
+## Depth and solids
+
+A scene's drawing has three ways to be more than flat, each for its own job.
+
+**A place with depth — `sw.space`.** For scenes with figures: a ground that
+runs back to a horizon, and blocks, stairs, walls and characters standing on
+it at a distance. Three directions in scene pixels as they are at the front
+line (x across, z back, y up); a thing z back is `depth / (depth + z)` as
+large. Describe things in any order, then `paint()` draws far to near.
+
+```js
+const s = sw.space(ctx, { horizon: 0.27, front: 0.55, depth: 1100, light: -0.6, haze: '#E9C593' });
+s.floor({ color: '#A07C57', lines: 7 });
+s.wall({ z: 640, color: '#D3B288' });                       // a room's back wall
+const st = s.stairs({ x: 250, z: 230, width: 260, steps: 7, rise: 48, run: 96, dir: 'right' });
+s.figure({ cast: 'keeper', ...st.step(3), scale: 1.45, view: 'side', pose: 'walk' });
+s.paint();
+```
+
+A figure placed with `s.figure` stands on what it was given (the floor, a
+tread, a box's top), is as large as its distance makes it, leaves a shadow,
+and is hidden by what is nearer. [`examples/son-isik`](examples/son-isik/build.js)
+is five such places.
+
+**Solid things — `sw.solid`.** For objects: real three-dimensional shapes
+drawn with WebGL, lit, casting shadows on the ground and on each other, seen
+through a camera that can go round them.
+
+```js
+const r = sw.solid(ctx, {
+  camera: { yaw: 30 + localTime * 40, pitch: 24, distance: 10, target: [0, 1, 0], fov: 36 },
+  light: { yaw: -35, pitch: 50 },
+  ground: { color: '#E9DFC8' },                              // 'shadow': only shadows, over the drawing
+  things: [
+    { shape: 'box', size: [2, 2, 2], at: [0, 1, 0], color: '#D9534F' },
+    { shape: 'sphere', size: 0.8, at: [2.4, 0.8, 0.6], color: '#2F80ED', shine: 0.7 },
+    { obj: params.model, at: [-2.6, 0, 2.2], scale: 1.4, color: '#EB5757' }   // Wavefront OBJ text
+  ]
+});
+ctx.fillText('the box', r.project([0, 2.2, 0]).x, r.project([0, 2.2, 0]).y);
+```
+
+Shapes: `box`, `sphere`, `cylinder`, `cone`, `torus`, `plane`, or a model as
+OBJ text. The engine's characters are flat drawings: they stand in a
+`sw.space`, not in a `sw.solid`.
+
+**CSS 3D in an HTML scene.** For cards, panels and type that turn: see
+HTML scenes below.
+
+## Figures stand on something
+
+While `preview_frames` and `check_film` look at a film the engine watches
+its own stage: every character reports where its feet are, and scenery, a
+story's set and a `sw.space` declare their ground. A code overlay that draws
+its own floor says so with `sw.ground(ctx, y)` (or `{y, x, w}` for a
+surface, `{y, bottom}` for a floor seen from above). The findings are
+problems: a figure that stands on nothing, one too small to read in the
+frame, one whose head the overlay paints over afterwards. `floating: true`
+is for a figure that swims, flies or falls, `distant: true` for one meant
+as a far-off figure.
+
 ## HTML scenes
 
 An `htmlOverlay_<slug>` component is drawn by the browser: `params.html` and

@@ -130,6 +130,7 @@ function drawSharedComponents(ctx, W, H, time, comps, opts) {
         wordStart: id => { const w = words.find(x => x.id === id); return w ? w.start : null; },
         since: (from, d) => ecClamp((time - from) / (d > 0 ? d : 0.4), 0, 1),
         character: (cx, o) => SWDraw.character(cx, Object.assign({ W, H, time, localTime, words, boxOf, boxes, castTable: opts.cast }, o)),
+        solid: (cx, spec) => SWDraw.solid(cx, spec, { W, H }),
         space: (cx, o) => SWDraw.space(cx, Object.assign({ W, H, time, localTime, words, boxOf, boxes, castTable: opts.cast }, o)),
         cast: opts.cast || {},
         speakerAt: t => SWDraw.speakerAt(words, t == null ? time : t),

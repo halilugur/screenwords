@@ -13,7 +13,7 @@
  * with the failing check's message.
  */
 const dir = join('src', 'assets', 'components');
-const src = ['00-registry.js', '01-catalog.js', '02-helpers.js', '02a-vector.js', '02b-figure.js', '02c-toon.js', '02d-kit.js', '02e-conversation.js', '02f-sets.js', '02g-story.js', '02h-fx.js', '02i-scenery.js', '02j-profile.js', '02k-objects.js', '02l-space.js']
+const src = ['00-registry.js', '01-catalog.js', '02-helpers.js', '02a-vector.js', '02b-figure.js', '02c-toon.js', '02d-kit.js', '02e-conversation.js', '02f-sets.js', '02g-story.js', '02h-fx.js', '02i-scenery.js', '02j-profile.js', '02k-objects.js', '02l-space.js', '02m-solid.js']
   .map(f => readFileSync(join(dir, f), 'utf8')).join('\n');
 /* A recording stand-in for the canvas: every coordinate handed to it must
    be finite (canvas silently drops NaN geometry, so a NaN shows up as a
@@ -65,8 +65,8 @@ for (const op of [...PATH_OPS, 'beginPath', 'fill', 'stroke', 'clip', 'fillRect'
 }
 
 const ctx = vm.createContext({ console, Math, Map, Array, Object, String, Number, JSON, isFinite, parseFloat, parseInt, Path2D, DOMMatrix });
-vm.runInContext(src + '\n;globalThis.__sw = { SWDraw, swParsePath, swTrim, swBox, swBeat, swAutoDirect, swStoryBlocking, swStoryAt, SW_SIDE_POSES, swKitParts, SW_KIT_HATS, SW_OBJECTS, SW_SHOULDER };', ctx);
-const { SWDraw, swParsePath, swTrim, swBeat, swAutoDirect, swStoryBlocking, swStoryAt, SW_SIDE_POSES, swKitParts, SW_KIT_HATS, SW_OBJECTS, SW_SHOULDER } = ctx.__sw;
+vm.runInContext(src + '\n;globalThis.__sw = { SWDraw, swParsePath, swTrim, swBox, swBeat, swAutoDirect, swStoryBlocking, swStoryAt, SW_SIDE_POSES, swKitParts, SW_KIT_HATS, SW_OBJECTS, SW_SHOULDER, swM4, swSolidShape, swSolidObj };', ctx);
+const { SWDraw, swParsePath, swTrim, swBeat, swAutoDirect, swStoryBlocking, swStoryAt, SW_SIDE_POSES, swKitParts, SW_KIT_HATS, SW_OBJECTS, SW_SHOULDER, swM4, swSolidShape, swSolidObj } = ctx.__sw;
 
 let failed = 0;
 const near = (a, b, eps) => Math.abs(a - b) <= (eps ?? 1e-6);
@@ -129,6 +129,34 @@ function check(name, ok, detail) {
   s.figure(Object.assign({ scale: 2 }, st.step(2))); s.paint();
   const tread = s.at(st.step(2).x, st.step(2).z, st.step(2).y);
   check('space: its feet are on the tread it was given', s.last && Math.abs(s.last.feet.y - tread.y) < 1e-6 && Math.abs(s.last.feet.x - tread.x) < 1e-6, s.last ? JSON.stringify([s.last.feet, tread]) : 'no figure');
+}
+
+// Solid things: the matrices put a point where a camera would see it, the
+// shapes are closed sets of triangles, and a model is read from OBJ text.
+{
+  const eye = swM4.lookAt([0, 0, 5], [0, 0, 0], [0, 1, 0]);
+  const seen = swM4.point(eye, [1, 2, 0]);
+  check('solid: the camera looks down its own -z', near(seen[0], 1, 1e-6) && near(seen[1], 2, 1e-6) && near(seen[2], -5, 1e-6), seen.join(' '));
+  const turned = swM4.point(swM4.place([10, 0, 0], [0, 90, 0], 2), [1, 0, 0]);
+  check('solid: a thing is scaled, turned about y, then moved', near(turned[0], 10, 1e-5) && near(turned[1], 0, 1e-5) && near(turned[2], -2, 1e-5), turned.join(' '));
+  const both = swM4.point(swM4.mul(swM4.place([0, 3, 0]), swM4.place([1, 0, 0])), [0, 0, 0]);
+  check('solid: matrices multiply right to left', near(both[0], 1, 1e-6) && near(both[1], 3, 1e-6), both.join(' '));
+  for (const [shape, size, tris] of [['box', [2, 1, 3], 12], ['plane', [4, 4], 2], ['sphere', 1, 24 * 40 * 2], ['cylinder', [1, 2], 40 * 4], ['cone', [1, 2], 40 * 2], ['torus', [1, 0.3], 40 * 20 * 2]]) {
+    const m = swSolidShape(shape, size);
+    const unit = Array.from({ length: m.normals.length / 3 }, (_, i) => Math.hypot(m.normals[i * 3], m.normals[i * 3 + 1], m.normals[i * 3 + 2]));
+    check(`solid ${shape}: ${tris} triangles, every corner with a direction of length one`, m.positions.length === tris * 9 && m.normals.length === tris * 9 && unit.every(l => near(l, 1, 1e-3)) && m.positions.every(Number.isFinite), m.positions.length / 9);
+  }
+  const box = swSolidShape('box', [2, 4, 6]).positions;
+  const reach = axis => Math.max(...Array.from({ length: box.length / 3 }, (_, i) => Math.abs(box[i * 3 + axis])));
+  check('solid box: as wide, high and deep as asked', reach(0) === 1 && reach(1) === 2 && reach(2) === 3, [reach(0), reach(1), reach(2)].join(' '));
+  const model = swSolidObj('# a square and a triangle\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\nf 1/1 2/2 -2');
+  check('solid obj: a four-cornered face is two triangles, corners may be counted from the end', model.positions.length === 3 * 9 && near(model.normals[2], 1, 1e-6), model.positions.length / 9);
+  check('solid obj: text that is no model is an empty one', swSolidObj('hello').positions.length === 0 && swSolidObj(null).positions.length === 0);
+  /* where there is no WebGL nothing is drawn, and a point can still be placed */
+  const r = SWDraw.solid(new MockCtx(), { camera: { yaw: 0, pitch: 0, distance: 10, target: [0, 1, 0] }, things: [{ shape: 'box' }] }, { W: 1080, H: 1920 });
+  const mid = r.project([0, 1, 0]), right = r.project([1, 1, 0]), up = r.project([0, 2, 0]);
+  check('solid: what the camera looks at is in the middle of the frame', r.ok === false && near(mid.x, 540, 1e-3) && near(mid.y, 960, 1e-3), JSON.stringify(mid));
+  check('solid: right is right and up is up', right.x > mid.x && near(right.y, mid.y, 1e-3) && up.y < mid.y && near(up.x, mid.x, 1e-3));
 }
 
 // Trim: half of a 0..100 line ends at x = 50.
