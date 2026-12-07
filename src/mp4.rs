@@ -7,13 +7,17 @@
 //! render needs.
 //!
 //! Picture: the page encodes it itself (assets/stage/fast.js). Each frame's
-//! canvas is composited with the DOM overlays (captions, titles, lower
-//! thirds) and handed to a VideoEncoder — H.264 where this Chrome has it,
-//! else VP9; the overlays are snapshotted — a transparent screenshot — only
-//! when the DOM actually changes (a caption word lights up), not every
-//! frame. DOM overlays are rendered with reduced motion, so a CSS transition
-//! never leaves a frame half-faded depending on how fast the capture
-//! happened to be: the same page gives the same frames.
+//! canvas is composited with the DOM overlays (captions, titles, HTML
+//! scenes) and handed to a VideoEncoder — H.264 where this Chrome has it,
+//! else VP9. The overlays are painted into the frame inside the page where
+//! Chrome can (the pinned one does), else snapshotted — a transparent
+//! screenshot — and either way only when they actually change. They are
+//! rendered with reduced motion, so a CSS transition never leaves a frame
+//! half-faded depending on how fast it was drawn.
+//!
+//! The film is cut into parts of ten seconds, each encoded on its own, and
+//! several pages draw parts at once: the same page gives the same frames,
+//! and the same file whether one page drew it or three.
 //!
 //! Sound: the page decodes the film's track (assets/stage/audio.js), this
 //! side brings it to the project's loudness ([`crate::loudness`]), the page
@@ -101,71 +105,204 @@ fn encode_sound(stage: &mut Stage, seconds: f64, loudness: Option<(f64, f64)>) -
 /// The picture side of the page: compose, encode, hand over the stream.
 const FAST_JS: &str = include_str!("assets/stage/fast.js");
 
-/// Draws and encodes every frame into `writer`; returns the codec used.
-fn encode_picture(stage: &mut Stage, fps: f64, frames: u64, writer: &mut Writer, started: Instant, progress: &dyn Fn(Progress)) -> Result<VideoCodec, String> {
-    let kbps = bitrate_kbps(stage.width, stage.height, fps);
-    let only = std::env::var("SW_VIDEO_CODEC").unwrap_or_default();
-    // SW_OVERLAYS=screenshot keeps the overlays out of the page's own painting, for comparing the two ways.
-    let overlays = std::env::var("SW_OVERLAYS").unwrap_or_default();
-    let how = stage.chrome.evaluate(&format!("window.__videoCodec = {}; window.__overlays = {}; window.__prints = {}; window.__cpuOut = {}; window.__fast = {FAST_JS}; __fast.init({fps}, {kbps})", Value::str(&only), Value::str(&overlays), if std::env::var_os("SW_RENDER_STATS").is_some() { "[]" } else { "null" }, std::env::var_os("SW_CPU_OUT").is_some()))?;
-    let how = told(how).ok_or("this Chrome cannot encode video (no VideoEncoder for H.264 or VP9)")?;
-    let text = |key: &str| how.get(key).and_then(Value::as_str).unwrap_or("");
-    progress(Progress::Started(&format!("rendering {frames} frames at {:.0}x{:.0} {fps}fps (in-page {})", stage.width, stage.height, text("how"))));
-    stage.chrome.send("Emulation.setDefaultBackgroundColorOverride", Value::parse(r#"{"color": {"r": 0, "g": 0, "b": 0, "a": 0}}"#).expect("valid JSON"))?;
-    let mut flush = |stage: &mut Stage| -> Result<(), String> {
-        let bytes = bytes_of(&stage.chrome.evaluate("__fast.take()")?)?;
-        for (flags, frame) in framed(&bytes, 1)? {
-            writer.frame(frame, flags[0] == 1)?;
-        }
-        Ok(())
-    };
-    let (mut i, mut shown) = (0u64, 0u64);
-    // Where the time goes, for SW_RENDER_STATS: snapshots taken, and the seconds in taking them and in handing them back.
-    let (mut snapshots, mut taking, mut handing) = (0u64, 0f64, 0f64);
-    while i < frames {
-        let run = stage.chrome.evaluate(&format!("__fast.run({i}, {})", frames.min(i + 90)))?;
-        let next = run.get("next").and_then(Value::as_i64).ok_or("the page lost count of its frames")? as u64;
-        if run.get("need").and_then(Value::as_bool) == Some(true) {
-            let before = Instant::now();
-            let shot = stage.screenshot(1.0, None, true)?;
-            taking += before.elapsed().as_secs_f64();
-            let before = Instant::now();
-            stage.chrome.evaluate(&format!("__fast.overlay({next}, '{shot}')"))?;
-            handing += before.elapsed().as_secs_f64();
-            snapshots += 1;
-            i = next + 1;
-        } else {
-            i = next;
-        }
-        flush(stage)?;
-        if i - shown >= 90 || i == frames {
-            shown = i;
-            progress(Progress::Frame { done: i, total: frames });
-        }
+/// One page set up to draw and encode parts of the film.
+struct Painter {
+    stage: Stage,
+    /// 'avc' or 'vp9'.
+    codec: String,
+    /// The encoder and the way overlays are painted, for the progress line.
+    how: String,
+}
+
+/// A part of the film, encoded: its frames (bytes, whether a player can
+/// start there), the H.264 configuration record (empty for VP9), and the
+/// frames' fingerprints when they were asked for.
+struct Part {
+    frames: Vec<(Vec<u8>, bool)>,
+    record: Vec<u8>,
+    prints: Vec<i64>,
+    snapshots: u64,
+}
+
+impl Painter {
+    fn start(mut stage: Stage, fps: f64) -> Result<Painter, String> {
+        let kbps = bitrate_kbps(stage.width, stage.height, fps);
+        let only = std::env::var("SW_VIDEO_CODEC").unwrap_or_default();
+        // SW_OVERLAYS: gpu paints the overlays on the graphics card, screenshot keeps them out of the page's own painting.
+        let overlays = std::env::var("SW_OVERLAYS").unwrap_or_default();
+        let prints = if std::env::var_os("SW_RENDER_STATS").is_some() { "[]" } else { "null" };
+        let how = stage.chrome.evaluate(&format!("window.__videoCodec = {}; window.__overlays = {}; window.__prints = {prints}; window.__fast = {FAST_JS}; __fast.init({fps}, {kbps})", Value::str(&only), Value::str(&overlays)))?;
+        let how = told(how).ok_or("this Chrome cannot encode video (no VideoEncoder for H.264 or VP9)")?;
+        let text = |key: &str| how.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+        stage.chrome.send("Emulation.setDefaultBackgroundColorOverride", Value::parse(r#"{"color": {"r": 0, "g": 0, "b": 0, "a": 0}}"#).expect("valid JSON"))?;
+        Ok(Painter { codec: text("codec"), how: text("how"), stage })
     }
-    stage.chrome.evaluate("__fast.finish()")?;
-    if std::env::var_os("SW_RENDER_STATS").is_some() {
-        let stats = stage.chrome.evaluate("JSON.stringify(__fast.stats())")?;
-        // The frames' fingerprints: two renders can be compared frame by frame.
-        if let Some(prints) = told(stage.chrome.evaluate("__fast.prints()")?) {
-            eprintln!("frames: fingerprint {} of {} frames", prints.get("all").and_then(Value::as_i64).unwrap_or(0), prints.get("frames").and_then(Value::as_array).map_or(0, |f| f.len()));
-            let list: Vec<String> = prints.get("frames").and_then(Value::as_array).unwrap_or(&[]).iter().map(|p| p.to_string()).collect();
-            // SW_RENDER_STATS=some.txt keeps them, one a line.
-            if let Some(file) = std::env::var("SW_RENDER_STATS").ok().filter(|v| v.ends_with(".txt")) {
-                let _ = std::fs::write(file, list.join("\n"));
+
+    /// Draws and encodes frames `from..to`; `tick(n)` hears of every n more frames done.
+    fn part(&mut self, from: u64, to: u64, tick: &dyn Fn(u64)) -> Result<Part, String> {
+        let stage = &mut self.stage;
+        stage.chrome.evaluate(&format!("__fast.begin({from})"))?;
+        let mut part = Part { frames: Vec::with_capacity((to - from) as usize), record: Vec::new(), prints: Vec::new(), snapshots: 0 };
+        let take = |stage: &mut Stage, part: &mut Part| -> Result<(), String> {
+            let bytes = bytes_of(&stage.chrome.evaluate("__fast.take()")?)?;
+            part.frames.extend(framed(&bytes, 1)?.into_iter().map(|(flags, frame)| (frame.to_vec(), flags[0] == 1)));
+            Ok(())
+        };
+        let mut i = from;
+        while i < to {
+            let run = stage.chrome.evaluate(&format!("__fast.run({i}, {})", to.min(i + 90)))?;
+            let next = run.get("next").and_then(Value::as_i64).ok_or("the page lost count of its frames")? as u64;
+            let before = i;
+            if run.get("need").and_then(Value::as_bool) == Some(true) {
+                let shot = stage.screenshot(1.0, None, true)?;
+                stage.chrome.evaluate(&format!("__fast.overlay({next}, '{shot}')"))?;
+                part.snapshots += 1;
+                i = next + 1;
+            } else {
+                i = next;
+            }
+            take(stage, &mut part)?;
+            tick(i - before);
+        }
+        stage.chrome.evaluate("__fast.finish()")?;
+        take(stage, &mut part)?;
+        if part.frames.len() as u64 != to - from {
+            return Err(format!("the encoder gave {} frames for {from}..{to}", part.frames.len()));
+        }
+        if self.codec == "avc" {
+            part.record = bytes_of(&stage.chrome.evaluate("__fast.record()")?)?;
+            if part.record.is_empty() {
+                return Err("the H.264 encoder gave no configuration".into());
             }
         }
-        eprintln!("page ms: {} ({:.1} s in all); {snapshots} snapshots of {frames} frames: {taking:.1} s taking them, {handing:.1} s handing them back", stats.as_str().unwrap_or(""), started.elapsed().as_secs_f64());
+        if std::env::var_os("SW_RENDER_STATS").is_some() {
+            part.prints = told(stage.chrome.evaluate("__fast.prints()")?).and_then(|p| p.as_array().map(|l| l.iter().filter_map(Value::as_i64).collect())).unwrap_or_default();
+        }
+        Ok(part)
     }
-    flush(stage)?;
-    if text("codec") != "avc" {
-        return Ok(VideoCodec::Vp9);
+}
+
+/// How many pages draw at once: SW_RENDER_WORKERS, else three on a machine
+/// with eight or more cores, two with four or more, else one. More than
+/// that and the pages fight each other for the machine.
+fn workers() -> usize {
+    if let Some(asked) = std::env::var("SW_RENDER_WORKERS").ok().and_then(|w| w.parse::<usize>().ok()) {
+        return asked.clamp(1, 8);
     }
-    let record = bytes_of(&stage.chrome.evaluate("__fast.record()")?)?;
-    if record.is_empty() {
-        return Err("the H.264 encoder gave no configuration".into());
+    match std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) {
+        n if n >= 8 => 3,
+        n if n >= 4 => 2,
+        _ => 1,
     }
-    Ok(VideoCodec::Avc(record))
+}
+
+/// Seconds of film in one part. The film is cut into parts of this length
+/// whatever the number of pages drawing them, and each part is encoded on
+/// its own: the file is the same from one page or from three.
+const PART_SECONDS: f64 = 10.0;
+
+/// What a drawing page tells the one that writes the file.
+enum Word {
+    Drawn(u64),
+    Part(usize, Box<Part>),
+    Failed(String),
+}
+
+/// Draws and encodes every frame into `writer`, part by part on several
+/// pages at once (`first` is one of them, already open on `html`); returns
+/// the codec used.
+fn encode_picture(first: Stage, html: &Path, fps: f64, frames: u64, writer: &mut Writer, started: Instant, progress: &dyn Fn(Progress)) -> Result<VideoCodec, String> {
+    let lead = Painter::start(first, fps)?;
+    let length = ((fps * PART_SECONDS).round() as u64).max(1);
+    let parts = frames.div_ceil(length) as usize;
+    let pages = workers().min(parts).max(1);
+    let (width, height) = (lead.stage.width, lead.stage.height);
+    progress(Progress::Started(&format!("rendering {frames} frames at {width:.0}x{height:.0} {fps}fps (in-page {}, {pages} page{} at once)", lead.how, if pages == 1 { "" } else { "s" })));
+    let codec = lead.codec.clone();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let (say, hear) = std::sync::mpsc::channel::<Word>();
+    let mut lead = Some(lead);
+    let outcome = std::thread::scope(|scope| -> Result<Vec<u8>, String> {
+        for _ in 0..pages {
+            let (say, next, stop) = (say.clone(), &next, &stop);
+            let own = lead.take();
+            scope.spawn(move || {
+                let work = || -> Result<(), String> {
+                    let mut painter = match own {
+                        Some(painter) => painter,
+                        None => Painter::start(Stage::open(html)?, fps)?,
+                    };
+                    loop {
+                        let index = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        if index >= parts || stop.load(std::sync::atomic::Ordering::SeqCst) {
+                            return Ok(());
+                        }
+                        let from = index as u64 * length;
+                        let part = painter.part(from, frames.min(from + length), &|n| {
+                            let _ = say.send(Word::Drawn(n));
+                        })?;
+                        let _ = say.send(Word::Part(index, Box::new(part)));
+                    }
+                };
+                if let Err(why) = work() {
+                    let _ = say.send(Word::Failed(why));
+                }
+            });
+        }
+        drop(say);
+        // The parts arrive as they finish and are written in the film's order.
+        let mut waiting: std::collections::BTreeMap<usize, Part> = std::collections::BTreeMap::new();
+        let (mut written, mut drawn, mut shown) = (0usize, 0u64, 0u64);
+        let (mut record, mut prints, mut snapshots): (Vec<u8>, Vec<i64>, u64) = (Vec::new(), Vec::new(), 0);
+        let mut failure: Option<String> = None;
+        for word in hear {
+            match word {
+                Word::Failed(why) => {
+                    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+                    failure.get_or_insert(why);
+                }
+                Word::Drawn(n) => {
+                    drawn += n;
+                    if drawn - shown >= 90 || drawn == frames {
+                        shown = drawn;
+                        progress(Progress::Frame { done: drawn, total: frames });
+                    }
+                }
+                Word::Part(index, part) => {
+                    waiting.insert(index, *part);
+                    while let Some(part) = waiting.remove(&written) {
+                        if written > 0 && part.record != record {
+                            failure.get_or_insert("two parts of the film were encoded with different settings".into());
+                            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+                        }
+                        for (frame, key) in &part.frames {
+                            writer.frame(frame, *key)?;
+                        }
+                        record = part.record;
+                        prints.extend(part.prints);
+                        snapshots += part.snapshots;
+                        written += 1;
+                    }
+                }
+            }
+        }
+        if let Some(why) = failure {
+            return Err(why);
+        }
+        if std::env::var_os("SW_RENDER_STATS").is_some() {
+            // One number for all the frames as they went to the encoder: two renders of a film agree on it.
+            let all = prints.iter().fold(2166136261u32, |h, p| (h ^ *p as u32).wrapping_mul(16777619));
+            eprintln!("frames: fingerprint {all} of {} frames; {snapshots} overlay snapshots; {:.1} s in all", prints.len(), started.elapsed().as_secs_f64());
+            // SW_RENDER_STATS=some.txt keeps the fingerprints, one a line.
+            if let Some(file) = std::env::var("SW_RENDER_STATS").ok().filter(|v| v.ends_with(".txt")) {
+                let _ = std::fs::write(file, prints.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("\n"));
+            }
+        }
+        Ok(record)
+    });
+    let record = outcome?;
+    Ok(if codec == "avc" { VideoCodec::Avc(record) } else { VideoCodec::Vp9 })
 }
 
 /// Renders the player page at `html` to the MP4 `out`, and returns what the
@@ -189,12 +326,12 @@ pub fn render(html: &Path, out: &Path, options: &Options, progress: &dyn Fn(Prog
         }
         let sound = encode_sound(&mut stage, frames as f64 / fps, options.loudness)?;
         let mut writer = Writer::new(&tmp)?;
-        let codec = encode_picture(&mut stage, fps, frames, &mut writer, started, progress)?;
+        let (width, height) = (stage.width as u32, stage.height as u32);
+        let codec = encode_picture(stage, html, fps, frames, &mut writer, started, progress)?;
         if writer.frames() != frames {
             return Err(format!("the encoder gave {} frames, not {frames}", writer.frames()));
         }
-        let video = Video { codec, width: stage.width as u32, height: stage.height as u32, fps };
-        drop(stage);
+        let video = Video { codec, width, height, fps };
         writer.finish(out, &video, sound.as_ref().map(|s| &s.track))?;
         let round = |v: f64| Value::from_f64((v * 100.0).round() / 100.0);
         let mut report = Value::obj();

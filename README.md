@@ -71,7 +71,11 @@ What you get from one `cargo build`:
   CDP (not captured from playback) and encoded by Chrome itself (H.264, else
   VP9); the sound is levelled here (EBU R 128 loudness, true-peak limiter),
   encoded (AAC, else Opus), measured again after encoding, and the binary
-  writes the MP4. No Node, no ffmpeg: the binary and Chrome.
+  writes the MP4. No Node, no ffmpeg: the binary and Chrome. HTML scenes
+  and captions are painted into the frame inside the page, and the film is
+  drawn in ten-second parts by up to three pages at once
+  (`SW_RENDER_WORKERS`); the file is the same from one page or from three,
+  and the same on every run.
 
 ## Quickstart
 

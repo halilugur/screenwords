@@ -18,6 +18,8 @@
   canvas.style.visibility = 'hidden';
   const out = new OffscreenCanvas(W, H), o = out.getContext('2d', { willReadFrequently: window.__cpuOut === true });
   let overlay = null, key = null, chunks = [], err = null, fps = 30, encoder = null, record = null;
+  /* the encoder's settings, once chosen, and the first frame of the part being encoded */
+  let chosen = null, first = 0;
   /* The canvas the overlays are painted into, when this Chrome can: the
      stage becomes its child, laid out as before and drawn only on request. */
   let easel = null, easelCtx = null;
@@ -86,7 +88,7 @@
       window.__prints.push(h >>> 0);
     }
     const f = new VideoFrame(out, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) });
-    encoder.encode(f, { keyFrame: i % (fps * 2) === 0 });
+    encoder.encode(f, { keyFrame: (i - first) % (fps * 2) === 0 });
     f.close();
   };
   const join = list => {
@@ -109,7 +111,7 @@
   const settle = async () => { while (encoder.encodeQueueSize > 24) await new Promise(r => setTimeout(r, 1)); };
   const check = () => { if (err) throw new Error('VideoEncoder: ' + err); };
   return {
-    /* Starts the encoder: H.264 where this Chrome has it (the hardware
+    /* Chooses the encoder: H.264 where this Chrome has it (the hardware
        encoder first), else VP9, which every Chrome has. Returns
        {codec: 'avc' | 'vp9', how} or null when nothing can encode. */
     async init(rate, kbps) {
@@ -126,27 +128,36 @@
         if (only && !cfg.codec.startsWith(only)) continue;
         const r = await VideoEncoder.isConfigSupported(cfg).catch(() => null);
         if (!r || !r.supported) continue;
-        let last = -1;
-        encoder = new VideoEncoder({
-          output: (ch, meta) => {
-            /* the MP4 is written in the order frames arrive: one that comes out of turn would be shown out of turn */
-            if (ch.timestamp <= last) err = 'frames came out of order';
-            last = ch.timestamp;
-            const b = new Uint8Array(5 + ch.byteLength);
-            new DataView(b.buffer).setUint32(0, ch.byteLength);
-            b[4] = ch.type === 'key' ? 1 : 0;
-            ch.copyTo(b.subarray(5));
-            chunks.push(b);
-            const d = meta && meta.decoderConfig && meta.decoderConfig.description;
-            if (d && !record) record = new Uint8Array(d.buffer ? d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength) : d);
-          },
-          error: e => { err = String(e && e.message || e); }
-        });
-        encoder.configure(cfg);
+        chosen = cfg;
         const inPage = await setUpEasel();
         return JSON.stringify({ codec: cfg.codec.startsWith('avc') ? 'avc' : 'vp9', how: cfg.codec + (cfg.hardwareAcceleration ? ' ' + cfg.hardwareAcceleration : '') + (inPage ? ', overlays painted in the page' : ', overlays by screenshot' + (window.__easelError ? ' (' + window.__easelError + ')' : '')) });
       }
       return null;
+    },
+    /* Opens a part of the film at frame `from`: an encoder of its own, so
+       the part starts on a frame a player can start from and is encoded the
+       same whatever was encoded before it, or beside it on another page. */
+    begin(from) {
+      let last = -1;
+      first = from; record = null; chunks = [];
+      if (window.__prints) window.__prints = [];
+      encoder = new VideoEncoder({
+        output: (ch, meta) => {
+          /* the MP4 is written in the order frames arrive: one that comes out of turn would be shown out of turn */
+          if (ch.timestamp <= last) err = 'frames came out of order';
+          last = ch.timestamp;
+          const b = new Uint8Array(5 + ch.byteLength);
+          new DataView(b.buffer).setUint32(0, ch.byteLength);
+          b[4] = ch.type === 'key' ? 1 : 0;
+          ch.copyTo(b.subarray(5));
+          chunks.push(b);
+          const d = meta && meta.decoderConfig && meta.decoderConfig.description;
+          if (d && !record) record = new Uint8Array(d.buffer ? d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength) : d);
+        },
+        error: e => { err = String(e && e.message || e); }
+      });
+      encoder.configure(chosen);
+      return true;
     },
     /* frames from..to-1: stops early at a frame whose overlays changed */
     async run(from, to) {
@@ -192,12 +203,9 @@
     /* H.264's decoder configuration record (avcC), base64, once a frame is out. */
     record() { return record ? base64(record) : ''; },
     stats() { return ms; },
-    /* one number for the whole film's frames, and the fingerprints themselves */
-    prints() {
-      let h = 2166136261;
-      for (const p of window.__prints || []) h = Math.imul(h ^ p, 16777619);
-      return JSON.stringify({ all: h >>> 0, frames: window.__prints || [] });
-    },
-    async finish() { await encoder.flush(); check(); encoder.close(); }
+    /* the fingerprints of the part's frames */
+    prints() { return JSON.stringify(window.__prints || []); },
+    /* Closes the part: every frame of it is out after this. */
+    async finish() { await encoder.flush(); check(); encoder.close(); encoder = null; }
   };
 })()
