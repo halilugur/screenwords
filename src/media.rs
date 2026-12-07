@@ -126,6 +126,9 @@ pub fn encode(chrome: &mut Chrome, target: &Pcm) -> Result<Encoded, String> {
     // a caller that holds a peak is looking for exactly that.
     let mut heard = read_sound(chrome, "decoded", channels, heard_frames, 0.5)?;
     let lead = lead_in(target, &heard);
+    if std::env::var_os("SW_RENDER_STATS").is_some() {
+        eprintln!("sound: {} in {} packets, {lead} samples of lead-in", made.get("codec").and_then(Value::as_str).unwrap_or("?"), number("packets"));
+    }
     for channel in heard.channels.iter_mut() {
         channel.drain(..lead.min(channel.len()));
         channel.resize(frames, 0.0);
@@ -146,8 +149,7 @@ pub fn encode(chrome: &mut Chrome, target: &Pcm) -> Result<Encoded, String> {
         rate: RATE,
         channels: channels as u16,
         packet_samples: number("packetSamples").max(1) as u32,
-        // what was heard late, and what the decoder had already dropped by itself
-        lead_in: lead as u32 + number("preSkip") as u32,
+        lead_in: lead as u32,
         bitrate: number("bitrate") as u32,
         packets,
     };
@@ -233,7 +235,17 @@ mod tests {
         let back = decode_audio(&m4a).unwrap();
         assert_eq!(back.channels.len(), 1);
         assert!((back.frames() as i64 - tone.len() as i64).abs() <= 1024, "{} frames came back for {}", back.frames(), tone.len());
-        let miss: f32 = tone.iter().zip(&back.channels[0]).skip(4800).take(48_000).map(|(a, b)| (a - b).powi(2)).sum::<f32>() / 48_000.0;
-        assert!(miss.sqrt() < 0.02, "the sound came back {} off (RMS)", miss.sqrt());
+        // AAC comes back on the sample. Opus in an MP4 comes back 312 samples
+        // early from Chrome's own file decoder, which drops the lead-in twice
+        // (the file's edit list and the Opus header both name it, as the
+        // format asks and as ffmpeg writes it; ffmpeg's files come back the
+        // same way). So the sound is looked for within that distance.
+        let miss_at = |lag: i64| -> f32 {
+            let sum: f32 = (4800..52_800i64).map(|i| (tone[i as usize] - back.channels[0].get((i + lag) as usize).copied().unwrap_or(0.0)).powi(2)).sum();
+            (sum / 48_000.0).sqrt()
+        };
+        let (miss, lag) = (-400..=400i64).map(|lag| (miss_at(lag), lag)).fold((f32::MAX, 0), |best, now| if now.0 < best.0 { now } else { best });
+        assert!(miss < 0.02, "the sound came back {miss} off (RMS) at its best, {lag} samples away");
+        assert!(lag == 0 || lag == -312, "the sound came back {lag} samples away");
     }
 }

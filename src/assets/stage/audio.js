@@ -62,7 +62,7 @@
       return true;
     },
     /* Encodes the sound. Returns {codec: 'aac' | 'opus', packets, packetSamples,
-       bitrate, preSkip, config (base64: AAC's AudioSpecificConfig, or '')} or null. */
+       bitrate, config (base64: AAC's AudioSpecificConfig, or '')} or null. */
     async encode() {
       if (typeof AudioEncoder !== 'function') return null;
       const channels = held.target, frames = channels[0].length;
@@ -104,10 +104,7 @@
         const d = config && config.description;
         const description = d ? new Uint8Array(d.buffer ? d.buffer.slice(d.byteOffset || 0, (d.byteOffset || 0) + d.byteLength) : d) : null;
         coded = { codec: cfg.codec, channels: channels.length, description };
-        /* Opus says in its header how many samples a decoder drops at the
-           start (it does so itself, in hear() too); 312 when there is no header. */
-        const preSkip = aac ? 0 : description && description.length >= 12 ? description[10] | description[11] << 8 : 312;
-        return JSON.stringify({ codec: aac ? 'aac' : 'opus', packets: packets.length, packetSamples: aac ? 1024 : 960, bitrate, preSkip, config: aac && description ? base64(description) : '' });
+        return JSON.stringify({ codec: aac ? 'aac' : 'opus', packets: packets.length, packetSamples: aac ? 1024 : 960, bitrate, config: aac && description ? base64(description) : '' });
       }
       return null;
     },
@@ -139,7 +136,10 @@
         error: e => { err = String(e && e.message || e); }
       });
       const cfg = { codec: coded.codec, sampleRate: RATE, numberOfChannels: coded.channels };
-      if (coded.description) cfg.description = coded.description;
+      /* AAC cannot be read without its configuration. Opus can, and is: with
+         its header a decoder drops the lead-in itself (some versions of
+         Chrome do, some do not), and the lead-in is what is being measured. */
+      if (coded.description && coded.codec !== 'opus') cfg.description = coded.description;
       decoder.configure(cfg);
       const samples = coded.codec === 'opus' ? 960 : 1024;
       for (let i = 0; i < packets.length; i++) {
