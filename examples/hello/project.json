@@ -178,7 +178,17 @@
           "id" : "cmp_koipfued",
           "isEnabled" : true,
           "keyframes" : [],
-          "params" : {},
+          "params" : {
+            "position" : {
+              "x" : 0.5,
+              "y" : 0.645
+            },
+            "width" : 0.58
+          },
+          "position" : {
+            "x" : 0.5,
+            "y" : 0.645
+          },
           "timing" : {
             "duration" : {
               "timescale" : 1000,

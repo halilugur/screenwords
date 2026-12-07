@@ -1,0 +1,873 @@
+{
+  "analysis" : {
+    "audio" : [],
+    "masks" : [],
+    "scenes" : []
+  },
+  "assets" : [],
+  "id" : "prj_blank001",
+  "name" : "Kelimelerden Video",
+  "schemaVersion" : 2,
+  "settings" : {
+    "audioSampleRate" : 48000,
+    "frameRate" : {
+      "denominator" : 1,
+      "numerator" : 30
+    },
+    "hdrPolicy" : "toneMapToSDR",
+    "loudness" : {
+      "integratedLUFS" : -14,
+      "normalizeOnExport" : true,
+      "truePeakDBTP" : -1
+    },
+    "outputColor" : {
+      "bitDepth" : 8,
+      "fullRange" : false,
+      "matrix" : "bt709",
+      "primaries" : "bt709",
+      "transfer" : "bt709"
+    },
+    "resolution" : {
+      "height" : 1920,
+      "width" : 1080
+    },
+    "targetDuration" : {
+      "timescale" : 1000,
+      "value" : 25000
+    },
+    "theme" : {
+      "accent" : "#38BDF8",
+      "accent2" : "#FFD54A",
+      "accentInk" : "#04101E",
+      "bg" : {
+        "grid" : [
+          "#05070E",
+          "rgba(56,189,248,0.22)",
+          "rgba(56,189,248,0.14)"
+        ],
+        "mesh" : [
+          "#070A12",
+          "#6366F1",
+          "#06B6D4",
+          "#EC4899"
+        ],
+        "stars" : [
+          "#070B16",
+          "#0D1527",
+          "#F4F8FF"
+        ],
+        "studio" : [
+          "#050811",
+          "#0C1322",
+          "#1E293B"
+        ],
+        "sunset" : [
+          "#0B0A1C",
+          "#2E1038",
+          "#7C1F38"
+        ],
+        "waves" : [
+          "#050D1A",
+          "#0B1D3A",
+          "#38BDF8"
+        ]
+      },
+      "ink" : "#F4F8FF",
+      "paper" : "#04070F"
+    }
+  },
+  "tracks" : [
+    {
+      "audioEvents" : [],
+      "clips" : [],
+      "components" : [],
+      "id" : "trk_blank0",
+      "isHidden" : false,
+      "isMuted" : false,
+      "kind" : "video",
+      "name" : "Video"
+    },
+    {
+      "audioEvents" : [],
+      "clips" : [],
+      "components" : [],
+      "id" : "trk_blank1",
+      "isHidden" : false,
+      "isMuted" : false,
+      "kind" : "overlay",
+      "name" : "Scenes",
+      "role" : "scenes"
+    },
+    {
+      "audioEvents" : [],
+      "clips" : [],
+      "components" : [
+        {
+          "componentId" : "htmlOverlay_soru",
+          "id" : "cmp_ratwmbpm",
+          "isEnabled" : true,
+          "keyframes" : [],
+          "params" : {
+            "css" : "\n.scene { position: absolute; inset: 0; overflow: hidden; color: var(--ink); font-family: 'Mona Sans', sans-serif;\n  background: radial-gradient(900px 900px at 85% 12%, color-mix(in srgb, var(--accent) 34%, transparent), transparent 70%),\n    radial-gradient(1000px 1000px at 10% 62%, color-mix(in srgb, var(--accent2) 22%, transparent), transparent 70%), var(--paper); }\n.scene::after { content: ''; position: absolute; left: -10%; right: -10%; top: 1010px; height: 4px; background: color-mix(in srgb, var(--ink) 22%, transparent); transform: rotate(-4deg); }\n.in { animation: in 0.45s cubic-bezier(.2, .8, .2, 1) both; }\n@keyframes in { from { opacity: 0; transform: translateY(40px); } to { opacity: 1; transform: none; } }\n.kicker { position: absolute; left: 130px; top: 300px; font-size: 40px; font-weight: 700; letter-spacing: 6px; color: var(--accent); }\n.title { position: absolute; left: 130px; top: 380px; width: 820px; font-size: 104px; line-height: 1.08; font-weight: 800; }\n.title b { color: var(--accent2); }\n.card { position: absolute; left: 130px; top: 300px; width: 820px; padding: 48px; border: 3px solid var(--accent); border-radius: 36px; }\n.card h2 { font-size: 56px; font-weight: 800; margin-bottom: 36px; }\n.step { display: flex; align-items: center; gap: 28px; font-size: 48px; font-weight: 600; margin-top: 28px; }\n.step i { flex: none; width: 76px; height: 76px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-style: normal; font-weight: 800; display: flex; align-items: center; justify-content: center; }\n.big { position: absolute; left: 130px; top: 320px; width: 820px; text-align: center; font-size: 300px; font-weight: 900; color: var(--accent2); line-height: 1; }\n.under { position: absolute; left: 130px; top: 660px; width: 820px; text-align: center; font-size: 56px; font-weight: 700; }\n.bar { position: absolute; left: 190px; top: 800px; width: 700px; height: 22px; border-radius: 11px; background: color-mix(in srgb, var(--ink) 18%, transparent); overflow: hidden; }\n.bar u { display: block; height: 100%; background: var(--accent); animation: fill 1.6s ease-out both; }\n@keyframes fill { from { width: 0; } to { width: 100%; } }\n.when { position: absolute; left: 130px; top: 870px; width: 820px; text-align: center; font-size: 44px; font-weight: 700; color: var(--accent); }\n.end { position: absolute; left: 130px; top: 420px; width: 820px; font-size: 92px; line-height: 1.12; font-weight: 800; }\n.end em { font-style: normal; color: var(--accent); }\n",
+            "html" : "<div class=\"scene\"><div class=\"kicker in\">KELİMEDEN KAREYE</div><div class=\"title in\" data-at=\"w3\">Bir video <b>kelimelerden</b> nasıl kurulur?</div></div>"
+          },
+          "timing" : {
+            "end" : {
+              "offset" : -0.12,
+              "wordId" : "w6"
+            },
+            "start" : {
+              "timescale" : 1000,
+              "value" : 0
+            }
+          },
+          "zIndex" : 0
+        },
+        {
+          "componentId" : "htmlOverlay_adimlar",
+          "id" : "cmp_6dgj6nl3",
+          "isEnabled" : true,
+          "keyframes" : [],
+          "params" : {
+            "captionColor" : "#38BDF8",
+            "css" : "\n.scene { position: absolute; inset: 0; overflow: hidden; color: var(--ink); font-family: 'Mona Sans', sans-serif;\n  background: radial-gradient(900px 900px at 85% 12%, color-mix(in srgb, var(--accent) 34%, transparent), transparent 70%),\n    radial-gradient(1000px 1000px at 10% 62%, color-mix(in srgb, var(--accent2) 22%, transparent), transparent 70%), var(--paper); }\n.scene::after { content: ''; position: absolute; left: -10%; right: -10%; top: 1010px; height: 4px; background: color-mix(in srgb, var(--ink) 22%, transparent); transform: rotate(-4deg); }\n.in { animation: in 0.45s cubic-bezier(.2, .8, .2, 1) both; }\n@keyframes in { from { opacity: 0; transform: translateY(40px); } to { opacity: 1; transform: none; } }\n.kicker { position: absolute; left: 130px; top: 300px; font-size: 40px; font-weight: 700; letter-spacing: 6px; color: var(--accent); }\n.title { position: absolute; left: 130px; top: 380px; width: 820px; font-size: 104px; line-height: 1.08; font-weight: 800; }\n.title b { color: var(--accent2); }\n.card { position: absolute; left: 130px; top: 300px; width: 820px; padding: 48px; border: 3px solid var(--accent); border-radius: 36px; }\n.card h2 { font-size: 56px; font-weight: 800; margin-bottom: 36px; }\n.step { display: flex; align-items: center; gap: 28px; font-size: 48px; font-weight: 600; margin-top: 28px; }\n.step i { flex: none; width: 76px; height: 76px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-style: normal; font-weight: 800; display: flex; align-items: center; justify-content: center; }\n.big { position: absolute; left: 130px; top: 320px; width: 820px; text-align: center; font-size: 300px; font-weight: 900; color: var(--accent2); line-height: 1; }\n.under { position: absolute; left: 130px; top: 660px; width: 820px; text-align: center; font-size: 56px; font-weight: 700; }\n.bar { position: absolute; left: 190px; top: 800px; width: 700px; height: 22px; border-radius: 11px; background: color-mix(in srgb, var(--ink) 18%, transparent); overflow: hidden; }\n.bar u { display: block; height: 100%; background: var(--accent); animation: fill 1.6s ease-out both; }\n@keyframes fill { from { width: 0; } to { width: 100%; } }\n.when { position: absolute; left: 130px; top: 870px; width: 820px; text-align: center; font-size: 44px; font-weight: 700; color: var(--accent); }\n.end { position: absolute; left: 130px; top: 420px; width: 820px; font-size: 92px; line-height: 1.12; font-weight: 800; }\n.end em { font-style: normal; color: var(--accent); }\n",
+            "html" : "<div class=\"scene\"><div class=\"card in\"><h2>Üç adım</h2>\n        <div class=\"step in\" data-at=\"w7\"><i>1</i>Metin yazılır</div>\n        <div class=\"step in\" data-at=\"w13\"><i>2</i>Kelimeye zaman verilir</div>\n        <div class=\"step in\" data-at=\"w15\"><i>3</i>Sahne kelimeye bağlanır</div></div></div>"
+          },
+          "timing" : {
+            "end" : {
+              "offset" : -0.12,
+              "wordId" : "w19"
+            },
+            "start" : {
+              "offset" : -0.12,
+              "wordId" : "w6"
+            }
+          },
+          "zIndex" : 0
+        },
+        {
+          "componentId" : "htmlOverlay_sayi",
+          "id" : "cmp_3yspj7kq",
+          "isEnabled" : true,
+          "keyframes" : [],
+          "params" : {
+            "captionColor" : "#F59E0B",
+            "css" : "\n.scene { position: absolute; inset: 0; overflow: hidden; color: var(--ink); font-family: 'Mona Sans', sans-serif;\n  background: radial-gradient(900px 900px at 85% 12%, color-mix(in srgb, var(--accent) 34%, transparent), transparent 70%),\n    radial-gradient(1000px 1000px at 10% 62%, color-mix(in srgb, var(--accent2) 22%, transparent), transparent 70%), var(--paper); }\n.scene::after { content: ''; position: absolute; left: -10%; right: -10%; top: 1010px; height: 4px; background: color-mix(in srgb, var(--ink) 22%, transparent); transform: rotate(-4deg); }\n.in { animation: in 0.45s cubic-bezier(.2, .8, .2, 1) both; }\n@keyframes in { from { opacity: 0; transform: translateY(40px); } to { opacity: 1; transform: none; } }\n.kicker { position: absolute; left: 130px; top: 300px; font-size: 40px; font-weight: 700; letter-spacing: 6px; color: var(--accent); }\n.title { position: absolute; left: 130px; top: 380px; width: 820px; font-size: 104px; line-height: 1.08; font-weight: 800; }\n.title b { color: var(--accent2); }\n.card { position: absolute; left: 130px; top: 300px; width: 820px; padding: 48px; border: 3px solid var(--accent); border-radius: 36px; }\n.card h2 { font-size: 56px; font-weight: 800; margin-bottom: 36px; }\n.step { display: flex; align-items: center; gap: 28px; font-size: 48px; font-weight: 600; margin-top: 28px; }\n.step i { flex: none; width: 76px; height: 76px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-style: normal; font-weight: 800; display: flex; align-items: center; justify-content: center; }\n.big { position: absolute; left: 130px; top: 320px; width: 820px; text-align: center; font-size: 300px; font-weight: 900; color: var(--accent2); line-height: 1; }\n.under { position: absolute; left: 130px; top: 660px; width: 820px; text-align: center; font-size: 56px; font-weight: 700; }\n.bar { position: absolute; left: 190px; top: 800px; width: 700px; height: 22px; border-radius: 11px; background: color-mix(in srgb, var(--ink) 18%, transparent); overflow: hidden; }\n.bar u { display: block; height: 100%; background: var(--accent); animation: fill 1.6s ease-out both; }\n@keyframes fill { from { width: 0; } to { width: 100%; } }\n.when { position: absolute; left: 130px; top: 870px; width: 820px; text-align: center; font-size: 44px; font-weight: 700; color: var(--accent); }\n.end { position: absolute; left: 130px; top: 420px; width: 820px; font-size: 92px; line-height: 1.12; font-weight: 800; }\n.end em { font-style: normal; color: var(--accent); }\n",
+            "html" : "<div class=\"scene\"><div class=\"big in\">613</div><div class=\"under in\" data-at=\"w23\">hazır parça</div><div class=\"bar in\" data-at=\"w28\"><u></u></div><div class=\"when in\" data-at=\"w29\">tam kelimesinde</div></div>"
+          },
+          "timing" : {
+            "end" : {
+              "offset" : -0.12,
+              "wordId" : "w31"
+            },
+            "start" : {
+              "offset" : -0.12,
+              "wordId" : "w19"
+            }
+          },
+          "zIndex" : 0
+        },
+        {
+          "componentId" : "htmlOverlay_kapanis",
+          "id" : "cmp_mbmipln6",
+          "isEnabled" : true,
+          "keyframes" : [],
+          "params" : {
+            "css" : "\n.scene { position: absolute; inset: 0; overflow: hidden; color: var(--ink); font-family: 'Mona Sans', sans-serif;\n  background: radial-gradient(900px 900px at 85% 12%, color-mix(in srgb, var(--accent) 34%, transparent), transparent 70%),\n    radial-gradient(1000px 1000px at 10% 62%, color-mix(in srgb, var(--accent2) 22%, transparent), transparent 70%), var(--paper); }\n.scene::after { content: ''; position: absolute; left: -10%; right: -10%; top: 1010px; height: 4px; background: color-mix(in srgb, var(--ink) 22%, transparent); transform: rotate(-4deg); }\n.in { animation: in 0.45s cubic-bezier(.2, .8, .2, 1) both; }\n@keyframes in { from { opacity: 0; transform: translateY(40px); } to { opacity: 1; transform: none; } }\n.kicker { position: absolute; left: 130px; top: 300px; font-size: 40px; font-weight: 700; letter-spacing: 6px; color: var(--accent); }\n.title { position: absolute; left: 130px; top: 380px; width: 820px; font-size: 104px; line-height: 1.08; font-weight: 800; }\n.title b { color: var(--accent2); }\n.card { position: absolute; left: 130px; top: 300px; width: 820px; padding: 48px; border: 3px solid var(--accent); border-radius: 36px; }\n.card h2 { font-size: 56px; font-weight: 800; margin-bottom: 36px; }\n.step { display: flex; align-items: center; gap: 28px; font-size: 48px; font-weight: 600; margin-top: 28px; }\n.step i { flex: none; width: 76px; height: 76px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-style: normal; font-weight: 800; display: flex; align-items: center; justify-content: center; }\n.big { position: absolute; left: 130px; top: 320px; width: 820px; text-align: center; font-size: 300px; font-weight: 900; color: var(--accent2); line-height: 1; }\n.under { position: absolute; left: 130px; top: 660px; width: 820px; text-align: center; font-size: 56px; font-weight: 700; }\n.bar { position: absolute; left: 190px; top: 800px; width: 700px; height: 22px; border-radius: 11px; background: color-mix(in srgb, var(--ink) 18%, transparent); overflow: hidden; }\n.bar u { display: block; height: 100%; background: var(--accent); animation: fill 1.6s ease-out both; }\n@keyframes fill { from { width: 0; } to { width: 100%; } }\n.when { position: absolute; left: 130px; top: 870px; width: 820px; text-align: center; font-size: 44px; font-weight: 700; color: var(--accent); }\n.end { position: absolute; left: 130px; top: 420px; width: 820px; font-size: 92px; line-height: 1.12; font-weight: 800; }\n.end em { font-style: normal; color: var(--accent); }\n",
+            "html" : "<div class=\"scene\"><div class=\"end in\">Metni değiştir,<br><em data-at=\"w33\" class=\"in\">film kendini yeniden kursun.</em></div></div>"
+          },
+          "timing" : {
+            "end" : {
+              "timescale" : 1000,
+              "value" : 25000
+            },
+            "start" : {
+              "offset" : -0.12,
+              "wordId" : "w31"
+            }
+          },
+          "zIndex" : 0
+        }
+      ],
+      "id" : "trk_blank2",
+      "isHidden" : false,
+      "isMuted" : false,
+      "kind" : "overlay",
+      "name" : "Overlays"
+    },
+    {
+      "audioEvents" : [],
+      "clips" : [],
+      "components" : [
+        {
+          "componentId" : "kineticWords",
+          "id" : "cmp_9haf77l7",
+          "isEnabled" : true,
+          "keyframes" : [],
+          "params" : {
+            "position" : {
+              "x" : 0.5,
+              "y" : 0.645
+            },
+            "size" : 60,
+            "width" : 0.58
+          },
+          "position" : {
+            "x" : 0.5,
+            "y" : 0.645
+          },
+          "timing" : {
+            "end" : {
+              "edge" : "end",
+              "offset" : 0.3,
+              "wordId" : "w36"
+            },
+            "start" : {
+              "timescale" : 1000,
+              "value" : 0
+            }
+          },
+          "zIndex" : 0
+        }
+      ],
+      "id" : "trk_blank3",
+      "isHidden" : false,
+      "isMuted" : false,
+      "kind" : "caption",
+      "name" : "Captions"
+    },
+    {
+      "audioEvents" : [],
+      "clips" : [],
+      "components" : [],
+      "id" : "trk_blank4",
+      "isHidden" : false,
+      "isMuted" : false,
+      "kind" : "audio",
+      "name" : "Voice",
+      "role" : "voice"
+    },
+    {
+      "audioEvents" : [],
+      "clips" : [],
+      "components" : [],
+      "id" : "trk_blank5",
+      "isHidden" : false,
+      "isMuted" : false,
+      "kind" : "audio",
+      "name" : "Music",
+      "role" : "music"
+    },
+    {
+      "audioEvents" : [],
+      "clips" : [],
+      "components" : [],
+      "id" : "trk_blank6",
+      "isHidden" : false,
+      "isMuted" : false,
+      "kind" : "audio",
+      "name" : "SFX",
+      "role" : "sfx"
+    }
+  ],
+  "transcripts" : [
+    {
+      "assetId" : "authoring",
+      "engine" : "author/rust",
+      "language" : "tr",
+      "segments" : [
+        {
+          "end" : {
+            "timescale" : 1000,
+            "value" : 3420
+          },
+          "id" : "seg_1",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 0
+          },
+          "text" : "Bir video kelimelerden nasıl kurulur",
+          "wordIds" : [
+            "w1",
+            "w2",
+            "w3",
+            "w4",
+            "w5"
+          ]
+        },
+        {
+          "end" : {
+            "timescale" : 1000,
+            "value" : 5590
+          },
+          "id" : "seg_2",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 3730
+          },
+          "text" : "Önce metin yazılır",
+          "wordIds" : [
+            "w6",
+            "w7",
+            "w8"
+          ]
+        },
+        {
+          "end" : {
+            "timescale" : 1000,
+            "value" : 9560
+          },
+          "id" : "seg_3",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 5900
+          },
+          "text" : "Sonra her kelimeye bir zaman verilir",
+          "wordIds" : [
+            "w9",
+            "w10",
+            "w11",
+            "w12",
+            "w13",
+            "w14"
+          ]
+        },
+        {
+          "end" : {
+            "timescale" : 1000,
+            "value" : 12690
+          },
+          "id" : "seg_4",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 9870
+          },
+          "text" : "Sahneler o kelimelere bağlanır",
+          "wordIds" : [
+            "w15",
+            "w16",
+            "w17",
+            "w18"
+          ]
+        },
+        {
+          "end" : {
+            "timescale" : 1000,
+            "value" : 19480
+          },
+          "id" : "seg_5",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 13000
+          },
+          "text" : "Altı yüz on üç hazır parça bu yüzden hep doğru anda görünür",
+          "wordIds" : [
+            "w19",
+            "w20",
+            "w21",
+            "w22",
+            "w23",
+            "w24",
+            "w25",
+            "w26",
+            "w27",
+            "w28",
+            "w29",
+            "w30"
+          ]
+        },
+        {
+          "end" : {
+            "timescale" : 1000,
+            "value" : 23870
+          },
+          "id" : "seg_6",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 19790
+          },
+          "text" : "Metni değiştir film kendini yeniden kursun",
+          "wordIds" : [
+            "w31",
+            "w32",
+            "w33",
+            "w34",
+            "w35",
+            "w36"
+          ]
+        }
+      ],
+      "words" : [
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 420
+          },
+          "id" : "w1",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 0
+          },
+          "text" : "Bir"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 1020
+          },
+          "id" : "w2",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 480
+          },
+          "text" : "video"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 2040
+          },
+          "id" : "w3",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 1080
+          },
+          "text" : "kelimelerden"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 2640
+          },
+          "id" : "w4",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 2100
+          },
+          "text" : "nasıl"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 3420
+          },
+          "id" : "w5",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 2700
+          },
+          "text" : "kurulur?"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 4210
+          },
+          "id" : "w6",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 3730
+          },
+          "text" : "Önce"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 4810
+          },
+          "id" : "w7",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 4270
+          },
+          "text" : "metin"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 5590
+          },
+          "id" : "w8",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 4870
+          },
+          "text" : "yazılır."
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 6440
+          },
+          "id" : "w9",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 5900
+          },
+          "text" : "Sonra"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 6920
+          },
+          "id" : "w10",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 6500
+          },
+          "text" : "her"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 7700
+          },
+          "id" : "w11",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 6980
+          },
+          "text" : "kelimeye"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 8180
+          },
+          "id" : "w12",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 7760
+          },
+          "text" : "bir"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 8780
+          },
+          "id" : "w13",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 8240
+          },
+          "text" : "zaman"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 9560
+          },
+          "id" : "w14",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 8840
+          },
+          "text" : "verilir."
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 10590
+          },
+          "id" : "w15",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 9870
+          },
+          "text" : "Sahneler"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 10950
+          },
+          "id" : "w16",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 10650
+          },
+          "text" : "o"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 11850
+          },
+          "id" : "w17",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 11010
+          },
+          "text" : "kelimelere"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 12690
+          },
+          "id" : "w18",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 11910
+          },
+          "text" : "bağlanır."
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 13480
+          },
+          "id" : "w19",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 13000
+          },
+          "text" : "Altı"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 13960
+          },
+          "id" : "w20",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 13540
+          },
+          "text" : "yüz"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 14380
+          },
+          "id" : "w21",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 14020
+          },
+          "text" : "on"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 14800
+          },
+          "id" : "w22",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 14440
+          },
+          "text" : "üç"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 15400
+          },
+          "id" : "w23",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 14860
+          },
+          "text" : "hazır"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 16000
+          },
+          "id" : "w24",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 15460
+          },
+          "text" : "parça"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 16420
+          },
+          "id" : "w25",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 16060
+          },
+          "text" : "bu"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 17080
+          },
+          "id" : "w26",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 16480
+          },
+          "text" : "yüzden"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 17560
+          },
+          "id" : "w27",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 17140
+          },
+          "text" : "hep"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 18160
+          },
+          "id" : "w28",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 17620
+          },
+          "text" : "doğru"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 18700
+          },
+          "id" : "w29",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 18220
+          },
+          "text" : "anda"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 19480
+          },
+          "id" : "w30",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 18760
+          },
+          "text" : "görünür."
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 20330
+          },
+          "id" : "w31",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 19790
+          },
+          "text" : "Metni"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 21170
+          },
+          "id" : "w32",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 20390
+          },
+          "text" : "değiştir,"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 21710
+          },
+          "id" : "w33",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 21230
+          },
+          "text" : "film"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 22430
+          },
+          "id" : "w34",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 21770
+          },
+          "text" : "kendini"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 23150
+          },
+          "id" : "w35",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 22490
+          },
+          "text" : "yeniden"
+        },
+        {
+          "confidence" : 1,
+          "end" : {
+            "timescale" : 1000,
+            "value" : 23870
+          },
+          "id" : "w36",
+          "start" : {
+            "timescale" : 1000,
+            "value" : 23210
+          },
+          "text" : "kursun."
+        }
+      ]
+    }
+  ],
+  "wordCounter" : 36
+}

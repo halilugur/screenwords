@@ -50,6 +50,36 @@ fn moments(data: &Value, duration: f64) -> Vec<f64> {
     kept
 }
 
+/// Bare frames, a note for every stretch of them instead of one a second:
+/// frames that follow one another with the same things on screen are one
+/// finding, from its first moment to its last.
+fn bare_stretches(notes: &[String]) -> Vec<String> {
+    // A note reads "the frame at 4.5s is mostly empty (18% of it …; on screen: X): advice".
+    let parts = |note: &str| -> Option<(f64, String)> {
+        let time: f64 = note.strip_prefix("the frame at ")?.split('s').next()?.parse().ok()?;
+        Some((time, note.split_once("on screen: ")?.1.to_string()))
+    };
+    let mut out: Vec<String> = Vec::new();
+    let mut run: Option<(f64, f64, String)> = None;
+    let close = |run: Option<(f64, f64, String)>, out: &mut Vec<String>| {
+        if let Some((from, to, rest)) = run {
+            out.push(if to > from { format!("bare: mostly empty from {from}s to {to}s (on screen: {rest}") } else { format!("bare: mostly empty at {from}s (on screen: {rest}") });
+        }
+    };
+    for note in notes {
+        match (parts(note), &mut run) {
+            (Some((time, rest)), Some((_, to, same))) if *same == rest && time - *to <= 1.6 => *to = time,
+            (Some((time, rest)), _) => {
+                close(run.take(), &mut out);
+                run = Some((time, time, rest));
+            }
+            (None, _) => out.push(format!("bare: {note}")),
+        }
+    }
+    close(run.take(), &mut out);
+    out
+}
+
 /// A sound's RMS over `from..to` seconds, all channels together.
 fn rms(pcm: &Pcm, from: f64, to: f64) -> f64 {
     let (a, b) = ((from.max(0.0) * pcm.rate as f64) as usize, ((to * pcm.rate as f64) as usize).min(pcm.frames()));
@@ -175,7 +205,7 @@ pub fn check(project: &Project, base: &Path) -> Result<Value, String> {
             problems.extend(crate::preview::shorts_safe_notes(&frames));
         }
         warnings.extend(overlaps.into_iter().map(|o| format!("overlap: {o}")));
-        warnings.extend(crate::preview::sparse_notes(&frames).into_iter().map(|s| format!("bare: {s}")));
+        warnings.extend(bare_stretches(&crate::preview::sparse_notes(&frames)));
         warnings.extend(crate::preview::still_notes(&frames).into_iter().map(|s| format!("still: {s}")));
         picture.set("moments", Value::Int(frames.len() as i64));
     }
@@ -226,6 +256,15 @@ mod tests {
         assert!(times.windows(2).all(|w| w[1] - w[0] >= 0.2));
         let short = moments(&Value::parse(r#"{"components": [], "duration": 40}"#).unwrap(), 40.0);
         assert!(short.len() >= 40, "a Short is looked at every second: {}", short.len());
+    }
+
+    #[test]
+    fn bare_frames_in_a_row_are_one_finding() {
+        let note = |t: &str, on: &str| format!("the frame at {t}s is mostly empty (18% of it carries anything; on screen: {on}): put a picture behind it");
+        let notes = vec![note("4.5", "htmlOverlay_a"), note("5.5", "htmlOverlay_a"), note("6.5", "htmlOverlay_a"), note("13.5", "htmlOverlay_b"), note("20.5", "htmlOverlay_a")];
+        let merged = bare_stretches(&notes);
+        assert_eq!(merged.len(), 3, "{merged:?}");
+        assert!(merged[0].starts_with("bare: mostly empty from 4.5s to 6.5s (on screen: htmlOverlay_a): put a picture") && merged[1].starts_with("bare: mostly empty at 13.5s"), "{merged:?}");
     }
 
     #[test]

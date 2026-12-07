@@ -196,8 +196,9 @@ fn box_changes(what: &str, was: &Value, is: &Value, out: &mut Vec<String>) {
     }
 }
 
-/// The films in tests/golden/films.json.
-const GOLDEN_FILMS: &[&str] = &["hello"];
+/// The films in tests/golden/films.json: canvas components on word anchors
+/// (hello) and HTML scenes with elements that come in on their words (scenes).
+const GOLDEN_FILMS: &[&str] = &["hello", "scenes"];
 
 /// Draws the catalog and the sample films and compares them with the record
 /// in tests/golden (`update` writes the record instead). Returns what
