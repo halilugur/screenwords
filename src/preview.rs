@@ -1336,6 +1336,9 @@ mod tests {
         assert!(figure_notes(&[frame(&near)], 1080.0, 1920.0)[0].contains("the nearest ground is 46 px away"));
     }
 
+    /// One preview at a time, as the editor allows: the tests that take one wait their turn.
+    static ONE_PREVIEW: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn the_engine_says_where_its_figures_stand() {
         // The same figure three ways in a code overlay: over a declared
@@ -1343,6 +1346,7 @@ mod tests {
         if !crate::chrome::chrome_for_tests() {
             return;
         }
+        let _turn = ONE_PREVIEW.lock().unwrap_or_else(|e| e.into_inner());
         let dir = crate::chrome::temp_dir("sw-figures-").unwrap();
         let look = |code: &str| -> Vec<String> {
             let mut doc = crate::edits::Document::new(crate::server::blank_project("t", true));
@@ -1377,6 +1381,7 @@ mod tests {
         if !crate::chrome::chrome_for_tests() {
             return;
         }
+        let _turn = ONE_PREVIEW.lock().unwrap_or_else(|e| e.into_inner());
         let dir = crate::chrome::temp_dir("sw-solid-").unwrap();
         let code = "const r = sw.solid(ctx, { box: { x: 0, y: 400, w: W, h: 800 }, camera: { yaw: 30, pitch: 25, distance: 8, target: [0, 1, 0] }, light: { yaw: -40, pitch: 60 }, ground: false, things: [{ shape: 'box', size: [2, 2, 2], at: [0, 1, 0], color: '#D9534F' }] });                     if (!r.ok) throw new Error('no WebGL');";
         let mut doc = crate::edits::Document::new(crate::server::blank_project("t", true));
