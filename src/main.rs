@@ -105,11 +105,13 @@ Usage:
       console.log prints. --new starts from a blank project even when one
       is there (9:16 unless --format=16:9); without it a missing bundle is
       made and an existing one built on.
-  screenwords setup [--whisper MODEL]...
-      Fetch now what would otherwise be fetched on first use, so no render
-      or alignment waits for a download: the pinned Chrome (about 200 MB)
-      and, for each --whisper (tiny, base, small, medium, large-v3), that
-      Whisper model. Everything lands in ~/.screenwords (SCREENWORDS_HOME).
+  screenwords setup [--whisper MODEL]... [--tts MODEL]...
+      Fetch now what would otherwise be fetched on first use, so no render,
+      alignment or narration waits for a download: the pinned Chrome (about
+      200 MB), for each --whisper (tiny, base, small, medium, large-v3) that
+      Whisper model, and for each --tts (en, tr, s3, align) that voice
+      model. Everything lands in ~/.screenwords (SCREENWORDS_HOME), voice
+      models in ./tts-models when that folder is there.
   screenwords tools
       The tool surface as JSON: {toolsVersion, tools: {name: [arguments]},
       edits: [the tools apply_edits takes]}.
@@ -813,7 +815,7 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// `setup [--whisper MODEL]...`: fetches Chrome and the named models now.
+/// `setup [--whisper MODEL]... [--tts MODEL]...`: fetches Chrome and the named models now.
 fn cmd_setup(args: &[String]) -> Result<ExitCode, String> {
     let chrome = screenwords::chrome::ensure_chrome()?;
     println!("Chrome: {}", chrome.display());
@@ -825,6 +827,12 @@ fn cmd_setup(args: &[String]) -> Result<ExitCode, String> {
                 let model = args.get(i).ok_or("--whisper needs a model name")?;
                 screenwords::whisper::Whisper::load(model)?;
                 println!("Whisper {model}: {}", screenwords::whisper::model_dir(model).display());
+            }
+            "--tts" => {
+                i += 1;
+                let model = args.get(i).ok_or("--tts needs a model name")?;
+                screenwords::tts::ensure(model)?;
+                println!("Voice model {model}: {}", screenwords::tts::models_dir().join(model).display());
             }
             other => return Err(format!("setup does not know '{other}'")),
         }

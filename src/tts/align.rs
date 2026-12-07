@@ -30,10 +30,8 @@ pub struct Aligner {
 
 impl Aligner {
     pub fn new() -> Result<Aligner, String> {
+        super::ensure("align")?;
         let path = super::models_dir().join("align").join("w2v2_q.onnx");
-        if !path.exists() {
-            return Err("no alignment model".into());
-        }
         let session = Session::builder()
             .and_then(|b| b.commit_from_file(path))
             .map_err(|e| e.to_string())?;

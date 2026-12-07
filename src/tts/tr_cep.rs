@@ -41,6 +41,7 @@ fn style_of(voice: &str) -> &'static str {
 }
 
 fn load(style: &str) -> Result<Tr, String> {
+    super::ensure("tr")?;
     let dir = models_dir().join("tr");
     let cfg: Value = Value::parse(
         &std::fs::read_to_string(dir.join("config.json")).map_err(|e| e.to_string())?,

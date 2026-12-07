@@ -65,8 +65,8 @@ What you get from one `cargo build`:
   the project bundle. An agent writes through the same edits over MCP.
 - **An MCP server + stdio proxy** — point any MCP-speaking agent at your editor
   and let it read the transcript, place components, cut the film.
-- **On-device TTS** — English and Turkish voices via ONNX models staged at
-  first run; nothing leaves the machine.
+- **On-device TTS** — English and Turkish voices via ONNX models fetched on
+  first use; nothing leaves the machine.
 - **A deterministic MP4 pipeline** — frames are *drawn* at `t = i / fps` over
   CDP (not captured from playback) and encoded by Chrome itself (H.264, else
   VP9); the sound is levelled here (EBU R 128 loudness, true-peak limiter),
@@ -252,8 +252,11 @@ fails if the editor and player ever drift apart.
   Whisper run in the binary: the model named is fetched once into
   `~/.screenwords/models` (small: about 970 MB). `screenwords setup --whisper
   small` fetches Chrome and a model ahead of time
-- TTS models (~1 GB English/Turkish) are staged into `tts-models/` on first
-  synthesis — nothing is committed
+- Voice models are fetched by the binary the first time a voice is asked
+  for (English 70 MB, Turkish 35 MB, the 31-language set 400 MB, the English
+  word aligner 95 MB), into `./tts-models` when that folder is there, else
+  `~/.screenwords/models/tts`; `screenwords setup --tts tr` fetches one
+  ahead of time. Antalia alone is staged by copying its folder
 
 ## Testing
 

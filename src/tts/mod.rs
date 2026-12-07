@@ -18,8 +18,11 @@
 //!   predictor, text encoder, flow-matching vector estimator and vocoder,
 //!   44.1 kHz, ten voice styles (M1..M5, F1..F5). See [`s3`].
 //!
-//! Model files live in `tts-models/{en,tr,antalia,s3}/` next to the binary (override
-//! with `SCREENWORDS_TTS_MODELS`).
+//! Model files live in `tts-models/{en,tr,antalia,s3,align}/` next to the
+//! binary when that folder is there, else in `~/.screenwords/models/tts`
+//! (override with `SCREENWORDS_TTS_MODELS`). A voice that is asked for and
+//! not there yet is fetched from where it is published ([`ensure`]);
+//! Antalia alone has no published ONNX form and is staged by copying.
 
 pub mod align;
 pub mod denoise;
@@ -71,7 +74,73 @@ pub fn models_dir() -> std::path::PathBuf {
             return models;
         }
     }
-    std::path::PathBuf::from("/tmp/tts-models")
+    crate::fetch::home().join("models").join("tts")
+}
+
+/// Where each model is published: (its folder here, its repository on
+/// huggingface.co, its files as (there, here)).
+const SOURCES: &[(&str, &str, &[(&str, &str)])] = &[
+    (
+        "en",
+        "ai-ecoverse/phonon-31m-en-ONNX",
+        &[("config.json", "config.json"), ("tokenizer.json", "tokenizer.json"), ("onnx/flow_lm_flow_q4.onnx", "flow_lm_flow.onnx"), ("onnx/flow_lm_main_q4.onnx", "flow_lm_main.onnx"), ("onnx/mimi_decoder.onnx", "mimi_decoder.onnx"), ("onnx/text_conditioner.onnx", "text_conditioner.onnx")],
+    ),
+    ("tr", "ozgurguler/ahenk-cep-tr", &[("onnx/ahenk-cep.json", "config.json"), ("onnx/cond.onnx", "cond.onnx"), ("onnx/decoder.onnx", "decoder.onnx"), ("onnx/step.onnx", "step.onnx"), ("onnx/text.onnx", "text.onnx")]),
+    (
+        "s3",
+        "Supertone/supertonic-3",
+        &[
+            ("onnx/tts.json", "onnx/tts.json"),
+            ("onnx/unicode_indexer.json", "onnx/unicode_indexer.json"),
+            ("onnx/duration_predictor.onnx", "onnx/duration_predictor.onnx"),
+            ("onnx/text_encoder.onnx", "onnx/text_encoder.onnx"),
+            ("onnx/vector_estimator.onnx", "onnx/vector_estimator.onnx"),
+            ("onnx/vocoder.onnx", "onnx/vocoder.onnx"),
+            ("voice_styles/M1.json", "voice_styles/M1.json"),
+            ("voice_styles/M2.json", "voice_styles/M2.json"),
+            ("voice_styles/M3.json", "voice_styles/M3.json"),
+            ("voice_styles/M4.json", "voice_styles/M4.json"),
+            ("voice_styles/M5.json", "voice_styles/M5.json"),
+            ("voice_styles/F1.json", "voice_styles/F1.json"),
+            ("voice_styles/F2.json", "voice_styles/F2.json"),
+            ("voice_styles/F3.json", "voice_styles/F3.json"),
+            ("voice_styles/F4.json", "voice_styles/F4.json"),
+            ("voice_styles/F5.json", "voice_styles/F5.json"),
+        ],
+    ),
+    ("align", "onnx-community/wav2vec2-base-960h-ONNX", &[("onnx/model_quantized.onnx", "w2v2_q.onnx")]),
+];
+
+/// The models [`ensure`] knows: en (Phonon, with its default voice), tr
+/// (Ahenk Cep), s3 (Supertonic 3) and align (the English word aligner).
+pub fn fetchable() -> Vec<&'static str> {
+    SOURCES.iter().map(|s| s.0).collect()
+}
+
+/// Fetches into the models folder what `files` of `repository` are not there yet.
+fn fetch_missing(model: &str, repository: &str, files: &[(&str, &str)]) -> Result<(), String> {
+    let dir = models_dir().join(model);
+    if files.iter().all(|(_, here)| dir.join(here).exists()) {
+        return Ok(());
+    }
+    eprintln!("screenwords: fetching the {model} voice model (once) into {}", dir.display());
+    for (there, here) in files {
+        crate::fetch::download(&format!("https://huggingface.co/{repository}/resolve/main/{there}"), &dir.join(here), &crate::fetch::say_progress(here)).map_err(|e| format!("the {model} voice model could not be fetched: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Makes sure `model`'s files are there, fetching them on its first use.
+pub fn ensure(model: &str) -> Result<(), String> {
+    let (_, repository, files) = SOURCES.iter().find(|s| s.0 == model).ok_or_else(|| format!("no such voice model: {model} (there are: {})", fetchable().join(", ")))?;
+    fetch_missing(model, repository, files)
+}
+
+/// Makes sure the English voice `name` is there (each is one small file).
+/// False when no such voice is published.
+pub(crate) fn ensure_english_voice(name: &str) -> bool {
+    let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    plain && fetch_missing("en", SOURCES[0].1, &[(&format!("voices/{name}.bin"), &format!("{name}.bin"))]).is_ok()
 }
 
 /// Which optional models are staged.
@@ -170,13 +239,10 @@ pub fn synthesize_timed(
     seed: u32,
     pace: Pace,
 ) -> Result<Speech, String> {
-    // Those two languages have a dedicated model; everything else is Supertonic
-    // 3, and silently reading German with English rules would be worse than
-    // telling the caller the models are missing.
-    if !matches!(lang, "en" | "tr") && !s3::available() {
-        return Err(format!(
-            "language '{lang}' needs the Supertonic 3 models in tts-models/s3 (31 languages)"
-        ));
+    // English and Turkish have a dedicated model; everything else, and every
+    // Supertonic voice asked for by name, is Supertonic 3.
+    if !matches!(lang, "en" | "tr") || s3::is_voice(voice) {
+        ensure("s3")?;
     }
     match backend_for(lang, voice) {
         Backend::Supertonic => s3::speak_timed(text, voice, seed, lang, pace),

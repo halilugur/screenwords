@@ -410,6 +410,7 @@ struct En {
 }
 
 fn load() -> Result<En, String> {
+    super::ensure("en")?;
     let dir = models_dir().join("en");
     let cfg_txt = std::fs::read_to_string(dir.join("config.json")).map_err(|e| e.to_string())?;
     let cfg = Value::parse(&cfg_txt).map_err(|e| e.to_string())?;
@@ -451,7 +452,13 @@ pub fn speak(text: &str, voice: &str, seed: u32) -> Result<Audio, String> {
         &std::fs::read_to_string(dir.join("tokenizer.json")).map_err(|e| e.to_string())?,
     )?;
     let voice_file = dir.join(format!("{voice}.bin"));
-    let voice_path = if voice_file.exists() { voice_file } else { dir.join("easton.bin") };
+    // A voice that is not published speaks as the default one.
+    let voice_path = if voice_file.exists() || super::ensure_english_voice(voice) {
+        voice_file
+    } else {
+        super::ensure_english_voice("easton");
+        dir.join("easton.bin")
+    };
     let voice_bytes = std::fs::read(&voice_path).map_err(|e| e.to_string())?;
     let mut voice_f32 = vec![0f32; voice_bytes.len() / 4];
     for (i, chunk) in voice_bytes.chunks_exact(4).enumerate() {
