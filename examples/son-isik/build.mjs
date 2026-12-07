@@ -598,8 +598,8 @@ async function main() {
   if (html.status !== 0) throw new Error(`screenwords render failed (${html.status})`);
 
   if (!process.argv.includes('--no-mp4')) {
-    const mp4 = spawnSync('node', ['tools/render-mp4.mjs', '--html', HTML_PATH, '--out', MP4_PATH], { stdio: 'inherit' });
-    if (mp4.status !== 0) throw new Error(`render-mp4 failed (${mp4.status})`);
+    const mp4 = spawnSync('./target/release/screenwords', ['render', HTML_PATH, '--out', MP4_PATH], { stdio: 'inherit' });
+    if (mp4.status !== 0) throw new Error(`screenwords render (mp4) failed (${mp4.status})`);
   }
   console.log(`HTML: ${HTML_PATH}`);
   if (!process.argv.includes('--no-mp4')) console.log(`MP4:  ${MP4_PATH}`);

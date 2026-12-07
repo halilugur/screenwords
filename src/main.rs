@@ -41,6 +41,16 @@ Usage:
   screenwords render <project> [--out FILE.html]
       Render the project to a self-contained animated HTML file (kinetic
       words on word timings, title cards, counters, punch-ins, chapters).
+  screenwords render <project | player.html> --out FILE.mp4 [--fps N]
+                 [--max-frames N] [--mode auto|fast|screenshot]
+                 [--encoder auto|hw|x264] [--quality 90]
+                 [--loudness LUFS [--true-peak -1]]
+      Render the film to MP4: headless Chrome draws every frame at i/fps
+      (the same frames on every run) and ffmpeg muxes them with the sound.
+      A project renders at its own fps and loudness setting unless told
+      otherwise. The last line printed is `report {…}`: what the file was
+      measured to hold. Needs Chrome and ffmpeg (CHROME_PATH, FFMPEG_PATH;
+      CHROME_FLAGS adds flags, e.g. --no-sandbox in a container).
   screenwords transcript <project> [--start S] [--end S] [--segment ID]
       get_transcript over the document.
   screenwords find <project> <query> | --kind number|filler|pause
@@ -74,6 +84,10 @@ Usage:
       takes the change). --create makes a blank bundle when there is none. A string value that reads @file:PATH in the arguments is replaced by
       that file's text (relative to the arguments file, else to the current
       folder), so a scene's HTML and CSS can live in files of their own.
+  screenwords dev test-draw | param-docs [--check] | fonts
+      The repository's own upkeep, from a checkout: the component library's
+      checks, the param and toolkit documents read off the renderers, the
+      embedded fonts. Runs in headless Chrome.
   screenwords --help | --version
 ";
 
@@ -117,6 +131,7 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
         "srt" => cmd_srt(&args[1..]),
         "tts" => cmd_tts(&args[1..]),
         "check-voice" => cmd_check_voice(&args[1..]),
+        "dev" => cmd_dev(&args[1..]),
         "mcp" => cmd_mcp(),
         "call" => cmd_call(&args[1..]),
         other => Err(format!("unknown command '{other}'")),
@@ -637,36 +652,101 @@ fn cmd_render(args: &[String]) -> Result<ExitCode, String> {
     let Some(target) = args.first() else {
         return Err("render needs a project".into());
     };
-    let mut out: Option<String> = None;
-    let mut i = 1;
-    while i < args.len() {
-        if args[i] == "--out" {
-            i += 1;
-            out = Some(args.get(i).cloned().ok_or("--out needs a path")?);
+    let flag = |name: &str| -> Result<Option<&String>, String> {
+        match args.iter().position(|a| a == name) {
+            Some(i) => args.get(i + 1).map(Some).ok_or_else(|| format!("{name} needs a value")),
+            None => Ok(None),
         }
-        i += 1;
+    };
+    let number = |name: &str| -> Result<Option<f64>, String> {
+        flag(name)?.map(|v| v.parse::<f64>().map_err(|_| format!("{name} needs a number, not {v}"))).transpose()
+    };
+    let out = flag("--out")?;
+    let to_mp4 = out.is_some_and(|o| o.to_lowercase().ends_with(".mp4"));
+    let a_page = target.to_lowercase().ends_with(".html");
+    if a_page && !to_mp4 {
+        return Err("a player page renders to video: --out FILE.mp4".into());
     }
-    let doc = doc_from_arg(target)?;
-    let base = bundle_base(target);
-    let html = screenwords::render::render_html_in(doc.project(), base.as_deref());
-    match out {
-        Some(path) => {
-            std::fs::write(&path, &html).map_err(|e| format!("write {path}: {e}"))?;
-            let p = doc.project();
-            println!(
-                "📁 rendered {} — {:.1}s story → {} ({} KB, self-contained)",
-                p.name(),
-                screenwords::render::render_data_in(p, base.as_deref())
-                    .get("duration")
-                    .and_then(Value::as_f64)
-                    .unwrap_or(0.0),
-                path,
-                html.len() / 1024
-            );
+    let (doc, base) = if a_page { (None, None) } else { (Some(doc_from_arg(target)?), bundle_base(target)) };
+    if !to_mp4 {
+        let p = doc.as_ref().expect("a project").project();
+        let html = screenwords::render::render_html_in(p, base.as_deref());
+        match out {
+            Some(path) => {
+                std::fs::write(path, &html).map_err(|e| format!("write {path}: {e}"))?;
+                println!(
+                    "📁 rendered {} — {:.1}s story → {} ({} KB, self-contained)",
+                    p.name(),
+                    screenwords::render::render_data_in(p, base.as_deref()).get("duration").and_then(Value::as_f64).unwrap_or(0.0),
+                    path,
+                    html.len() / 1024
+                );
+            }
+            None => print!("{html}"),
         }
-        None => print!("{html}"),
+        return Ok(ExitCode::SUCCESS);
     }
+    use screenwords::mp4::{Encoder, Mode, Options, Progress};
+    let out = Path::new(out.expect("an mp4 path"));
+    let settings = doc.as_ref().map(|d| (d.project().settings().fps(), d.project().settings().export_loudness()));
+    let loudness = match number("--loudness")? {
+        Some(lufs) => Some((lufs, number("--true-peak")?.unwrap_or(-1.0))),
+        None => settings.and_then(|s| s.1),
+    };
+    let options = Options {
+        fps: number("--fps")?.or(settings.map(|s| s.0)).unwrap_or(30.0),
+        max_frames: number("--max-frames")?.unwrap_or(0.0).max(0.0) as u64,
+        quality: number("--quality")?.unwrap_or(90.0) as u32,
+        mode: match flag("--mode")?.map(String::as_str) {
+            None | Some("auto") => Mode::Auto,
+            Some("fast") => Mode::Fast,
+            Some("screenshot") => Mode::Screenshot,
+            Some(other) => return Err(format!("--mode is auto, fast or screenshot, not {other}")),
+        },
+        encoder: match flag("--encoder")?.map(String::as_str) {
+            None | Some("auto") => Encoder::Auto,
+            Some("hw") => Encoder::Hardware,
+            Some("x264") => Encoder::X264,
+            Some(other) => return Err(format!("--encoder is auto, hw or x264, not {other}")),
+        },
+        loudness,
+    };
+    // A project's page is written beside the film and removed again.
+    let (page, written) = match &doc {
+        None => (PathBuf::from(target), false),
+        Some(doc) => {
+            let page = out.with_extension("player.html");
+            std::fs::write(&page, screenwords::render::render_html_in(doc.project(), base.as_deref())).map_err(|e| format!("write {}: {e}", page.display()))?;
+            (page, true)
+        }
+    };
+    let started = std::time::Instant::now();
+    let rendered = screenwords::mp4::render(&page, out, &options, &|step| match step {
+        Progress::Started(how) => println!("{how}"),
+        Progress::Frame { done, total } => println!("frame {done}/{total} ({:.1} fps)", done as f64 / started.elapsed().as_secs_f64().max(0.001)),
+    });
+    if written {
+        let _ = std::fs::remove_file(&page);
+    }
+    let report = rendered.map_err(|e| format!("render failed: {e}"))?;
+    println!("report {report}");
+    println!("done {} in {:.1}s", out.display(), started.elapsed().as_secs_f64());
     Ok(ExitCode::SUCCESS)
+}
+
+/// `dev <script> [args]`: one of the repository's upkeep scripts.
+fn cmd_dev(args: &[String]) -> Result<ExitCode, String> {
+    let Some(name) = args.first() else {
+        return Err(format!("dev needs a script: {}", screenwords::devtools::names().join(", ")));
+    };
+    let run = screenwords::devtools::run(name, &args[1..])?;
+    if !run.out.is_empty() {
+        println!("{}", run.out);
+    }
+    if !run.err.is_empty() {
+        eprintln!("{}", run.err);
+    }
+    Ok(if run.code == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
 // --- reads -----------------------------------------------------------------------

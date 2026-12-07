@@ -1,8 +1,7 @@
-#!/usr/bin/env node
 /*
  * Checks the drawing toolkit's pure math (no canvas needed):
  *
- *   node tools/test-draw.mjs
+ *   screenwords dev test-draw
  *
  * Loads the component modules the pages embed, in page order, into one
  * scope and exercises SVG path parsing, trim, morph, viewBox fitting,
@@ -13,12 +12,7 @@
  * chain with default, typical and malformed params. Exits non-zero
  * with the failing check's message.
  */
-import { readFileSync, readdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import vm from 'node:vm';
-
-const dir = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'assets', 'components');
+const dir = join('src', 'assets', 'components');
 const src = ['00-registry.js', '01-catalog.js', '02-helpers.js', '02a-vector.js', '02b-figure.js', '02c-toon.js', '02d-kit.js', '02e-conversation.js', '02f-sets.js', '02g-story.js', '02h-fx.js', '02i-scenery.js', '02j-profile.js', '02k-objects.js']
   .map(f => readFileSync(join(dir, f), 'utf8')).join('\n');
 /* A recording stand-in for the canvas: every coordinate handed to it must

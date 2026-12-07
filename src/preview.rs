@@ -1,8 +1,8 @@
 //! Looking at the film before rendering it, and bringing pictures into it.
 //!
 //! `preview_frames` draws a handful of moments exactly as the MP4 render
-//! would (tools/preview-frames.mjs: the same player page, the same
-//! deterministic `t`) and returns them as one contact sheet, together with
+//! would (the same player page on the same [`crate::chrome::Stage`], the
+//! same deterministic `t`) and returns them as one contact sheet, together with
 //! what the pixels say: every component is also painted alone and the box it
 //! really covered is measured, so "the title runs off the right edge" or
 //! "this painted nothing" is a fact read from the frame, not an estimate
@@ -11,28 +11,12 @@
 //!
 //! `import_image` puts a picture into the bundle's `media/` folder — a local
 //! file, an image URL, or a screenshot of a web page
-//! (tools/capture-page.mjs) — and returns the short relative `src` a
+//! ([`capture_page`]) — and returns the short relative `src` a
 //! component takes; the renderer embeds it when the film is exported.
 
 use crate::json::Value;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-
-/// Where a tools/*.mjs script lives: next to the binary, or in the source
-/// tree when running out of target/{debug,release}.
-pub(crate) fn tool_path(name: &str) -> Result<PathBuf, String> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())) {
-        candidates.push(dir.join("tools").join(name));
-        candidates.push(dir.join("..").join("..").join("tools").join(name));
-    }
-    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("tools").join(name));
-    candidates.push(PathBuf::from("tools").join(name));
-    candidates
-        .into_iter()
-        .find(|p| p.exists())
-        .ok_or_else(|| format!("tools/{name} not found (run from the repository or install it next to the binary)"))
-}
 
 /// The moments worth looking at when the caller names none: one inside every
 /// stretch of the timeline where the set of components on screen is the same,
@@ -76,7 +60,7 @@ struct Seen {
     end: f64,
     /// `params.bleed`: it is meant to run to, or past, the frame's edge.
     bleed: bool,
-    /// Its box a moment later (tools/preview-frames.mjs SETTLE_S), when it is
+    /// Its box a moment later ([`SETTLE_S`]), when it is
     /// still on screen: entrances overshoot by design, so the frame's edge is
     /// judged on this box when there is one.
     settled: Option<[f64; 4]>,
@@ -534,7 +518,6 @@ pub fn preview_frames(project: &crate::project::Project, base: &Path, args: &Val
         return Err("a preview is already running".into());
     }
     let result = (|| -> Result<Value, String> {
-        let tool = tool_path("preview-frames.mjs")?;
         let html = crate::render::render_html_in(project, Some(base));
         let player = base.join(".preview-player.html");
         std::fs::write(&player, html.as_bytes()).map_err(|e| format!("cannot write the player: {e}"))?;
@@ -551,34 +534,10 @@ pub fn preview_frames(project: &crate::project::Project, base: &Path, args: &Val
                 let _ = std::fs::remove_file(old.path());
             }
         }
-        let mut node = std::process::Command::new("node");
-        node.arg(&tool)
-            .arg("--html")
-            .arg(&player)
-            .arg("--out-dir")
-            .arg(&out_dir)
-            .arg("--name")
-            .arg(name)
-            .arg("--scale")
-            .arg(format!("{scale:.3}"))
-            .arg("--times")
-            .arg(times.iter().map(|t| format!("{t:.3}")).collect::<Vec<_>>().join(","));
-        if args.get("elements").and_then(Value::as_bool) == Some(true) {
-            node.arg("--elements");
-        }
-        let out = node.output().map_err(|e| format!("cannot start node: {e}"));
+        let with_elements = args.get("elements").and_then(Value::as_bool) == Some(true);
+        let report = measure_frames(&player, &out_dir, name, scale, &times, with_elements);
         let _ = std::fs::remove_file(&player);
-        let out = out?;
-        if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr);
-            return Err(err.trim().lines().last().unwrap_or("preview failed with no output").to_string());
-        }
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let report = stdout
-            .lines()
-            .rev()
-            .find_map(|l| Value::parse(l.trim()).ok())
-            .ok_or_else(|| "the preview tool printed no report".to_string())?;
+        let report = report.map_err(|e| format!("preview failed: {e}"))?;
         let frames: Vec<Value> = report.get("frames").and_then(Value::as_array).map(|f| f.to_vec()).unwrap_or_default();
         let (mut problems, overlaps) = layout_notes(&frames);
         problems.extend(frozen_clip_notes(&data));
@@ -603,6 +562,121 @@ pub fn preview_frames(project: &crate::project::Project, base: &Path, args: &Val
     })();
     PREVIEW_BUSY.store(false, Ordering::SeqCst);
     result
+}
+
+/// How long after a moment a component counts as settled (`Seen::settled`).
+const SETTLE_S: f64 = 0.9;
+
+/// The in-page halves of a preview (assets/stage): the painted box of every
+/// component, how much of a captured frame is drawn on, a frame's coarse
+/// look, and the contact sheet.
+const MEASURE_JS: &str = include_str!("assets/stage/measure.js");
+const DETAIL_JS: &str = include_str!("assets/stage/detail.js");
+const LOOK_JS: &str = include_str!("assets/stage/look.js");
+const SHEET_JS: &str = include_str!("assets/stage/sheet.js");
+
+/// Draws each of `times` on the player page at `html` exactly as the MP4
+/// render draws it, writes it as `<name>-<ms>.png` in `out_dir` and all of
+/// them side by side, each under its time, as `<name>-sheet.png`. Returns
+/// {width, height, duration, sheet, frames: [{time, path, components,
+/// detail, look}]}.
+///
+/// Every component on screen at a time is also drawn ALONE on a canvas with
+/// a margin around the frame, and the box of the pixels it really painted is
+/// reported (0-1 of the frame, beyond that where it leaves it). `settled` is
+/// the same component's box [`SETTLE_S`] later, when it is still on screen
+/// then: entrances overshoot (springs, pops, particles flying in), so
+/// leaving the frame is judged on the settled box.
+fn measure_frames(html: &Path, out_dir: &Path, name: &str, scale: f64, times: &[f64], with_elements: bool) -> Result<Value, String> {
+    std::fs::create_dir_all(out_dir).map_err(|e| format!("cannot create {}: {e}", out_dir.display()))?;
+    let mut stage = crate::chrome::Stage::open(html)?;
+    stage.chrome.evaluate(&format!("window.__measure = {MEASURE_JS}; window.__detail = {DETAIL_JS}; window.__look = {LOOK_JS}; window.__shots = []; true"))?;
+    let last = (stage.duration - 0.001).max(0.0);
+    let measured = |stage: &mut crate::chrome::Stage, at: f64, elements: bool| -> Result<Vec<Value>, String> {
+        let rows = stage.chrome.evaluate(&format!("JSON.stringify(__measure({at:.5}, {elements}))"))?;
+        let rows = rows.as_str().and_then(|text| Value::parse(text).ok()).ok_or("the page measured nothing")?;
+        Ok(rows.as_array().map(|r| r.to_vec()).unwrap_or_default())
+    };
+    let mut frames = Vec::new();
+    for raw in times {
+        let at = raw.min(last);
+        stage.draw(at)?;
+        // images a component asked for load after its first draw
+        stage.chrome.evaluate("__stage.loaded(4000)")?;
+        let mut components = measured(&mut stage, at, with_elements)?;
+        let shot = stage.screenshot(scale, None, false)?;
+        // The picture stays in the page for the sheet; detail and look are read from it there.
+        let seen = stage.chrome.evaluate(&format!(
+            "(async () => {{ const png = '{shot}'; __shots.push({{ png, label: '{at:.2} s' }}); return JSON.stringify({{ detail: await __detail(png), look: await __look(png) }}); }})()"
+        ))?;
+        let seen = seen.as_str().and_then(|text| Value::parse(text).ok()).unwrap_or(Value::Null);
+        let file = out_dir.join(format!("{name}-{:06}.png", (at * 1000.0).round() as u64));
+        std::fs::write(&file, crate::render::base64_decode(&shot).ok_or("Chrome returned a broken picture")?).map_err(|e| format!("cannot write {}: {e}", file.display()))?;
+        let later = (at + SETTLE_S).min(last);
+        if later > at + 0.05 {
+            stage.draw(later)?;
+            let settled = measured(&mut stage, later, false)?;
+            for row in &mut components {
+                let id = row.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                let stays = row.get("end").and_then(Value::as_f64).unwrap_or(0.0) - later > 0.02;
+                let Some(then) = settled.iter().find(|s| s.get("id").and_then(Value::as_str) == Some(id.as_str())).filter(|_| stays) else { continue };
+                if let Some(b) = then.get("box").filter(|b| !b.is_null()) {
+                    row.set("settled", b.clone());
+                }
+                // a card still popping in is not cramped: only what stays so counts
+                for key in ["cramped", "crossed"] {
+                    let still: Vec<&str> = then.get(key).and_then(Value::as_array).unwrap_or(&[]).iter().filter_map(|d| d.get("key").and_then(Value::as_str)).collect();
+                    if let Some(list) = row.get_mut(key).and_then(Value::as_array_mut) {
+                        list.retain(|c| c.get("key").and_then(Value::as_str).is_some_and(|k| still.contains(&k)));
+                    }
+                }
+            }
+        }
+        let mut frame = Value::obj();
+        frame.set("time", Value::from_f64((at * 1000.0).round() / 1000.0));
+        frame.set("path", Value::str(&file.to_string_lossy()));
+        frame.set("components", Value::Array(components));
+        frame.set("detail", seen.get("detail").cloned().unwrap_or(Value::Null));
+        frame.set("look", seen.get("look").cloned().unwrap_or(Value::Null));
+        frames.push(frame);
+    }
+    let sheet_png = stage.chrome.evaluate(&format!("({SHEET_JS})(__shots)"))?;
+    let sheet = out_dir.join(format!("{name}-sheet.png"));
+    std::fs::write(&sheet, sheet_png.as_str().and_then(crate::render::base64_decode).ok_or("the page drew no sheet")?).map_err(|e| format!("cannot write {}: {e}", sheet.display()))?;
+    let mut report = Value::obj();
+    report.set("width", Value::from_f64(stage.width));
+    report.set("height", Value::from_f64(stage.height));
+    report.set("duration", Value::from_f64(stage.duration));
+    report.set("sheet", Value::str(&sheet.to_string_lossy()));
+    report.set("frames", Value::Array(frames));
+    Ok(report)
+}
+
+/// A picture of a web page, for a video that shows the real thing: headless
+/// Chrome loads `url` at `width` x `height` CSS pixels, waits for load plus
+/// `wait_ms` for late content, and returns the PNG at `scale` device pixels
+/// per CSS pixel (2 = crisp when the video zooms in) with the page's title.
+/// `full` captures the whole page height, at most 4 screens: a longer page
+/// is a strip nobody can read in a frame.
+pub fn capture_page(url: &str, width: f64, height: f64, scale: f64, wait_ms: u64, full: bool) -> Result<(Vec<u8>, String), String> {
+    let (width, height, scale) = (width.clamp(320.0, 3840.0).round(), height.clamp(240.0, 3840.0).round(), scale.clamp(1.0, 3.0));
+    let mut chrome = crate::chrome::Chrome::open()?;
+    chrome.set_size(width, height, scale)?;
+    chrome.navigate(url, std::time::Duration::from_secs(30))?;
+    std::thread::sleep(std::time::Duration::from_millis(wait_ms.min(15_000)));
+    let title = chrome.evaluate("document.title || ''")?.as_str().unwrap_or("").to_string();
+    let mut h = height;
+    if full {
+        let page = chrome.evaluate("Math.ceil(document.documentElement.scrollHeight)")?.as_f64().unwrap_or(height);
+        h = page.clamp(height, height * 4.0);
+        chrome.set_size(width, h, scale)?;
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let png = crate::render::base64_decode(&chrome.screenshot(width, h, 1.0, None, false)?).unwrap_or_default();
+    if png.len() < 200 {
+        return Err("the page gave an empty picture".into());
+    }
+    Ok((png, title))
 }
 
 /// A frame of the report without the fields only `layout_notes` needs.
@@ -693,28 +767,11 @@ pub fn import_image(
         if !(page.starts_with("https://") || page.starts_with("http://")) {
             return Err("page must be an http(s) URL".into());
         }
-        let tool = tool_path("capture-page.mjs")?;
-        let shot = std::env::temp_dir().join(format!("sw-shot-{}-{}.png", std::process::id(), base.to_string_lossy().len()));
-        let mut cmd = std::process::Command::new("node");
-        cmd.arg(&tool).arg("--url").arg(page).arg("--out").arg(&shot);
-        for (key, flag) in [("width", "--width"), ("height", "--height"), ("scale", "--scale"), ("wait", "--wait")] {
-            if let Some(n) = args.get(key).and_then(Value::as_f64) {
-                cmd.arg(flag).arg(format!("{n}"));
-            }
-        }
-        if args.get("full").and_then(Value::as_bool).unwrap_or(false) {
-            cmd.arg("--full");
-        }
-        let out = cmd.output().map_err(|e| format!("cannot start node: {e}"))?;
-        if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr);
-            return Err(err.trim().lines().last().unwrap_or("capture failed with no output").to_string());
-        }
-        if let Some(report) = String::from_utf8_lossy(&out.stdout).lines().rev().find_map(|l| Value::parse(l.trim()).ok()) {
-            title = report.get("title").and_then(Value::as_str).unwrap_or("").to_string();
-        }
-        let bytes = std::fs::read(&shot).map_err(|e| format!("the screenshot was not written: {e}"))?;
-        let _ = std::fs::remove_file(&shot);
+        let number = |key: &str, fallback: f64| args.get(key).and_then(Value::as_f64).filter(|n| *n > 0.0).unwrap_or(fallback);
+        let wait = args.get("wait").and_then(Value::as_f64).unwrap_or(1200.0).max(0.0) as u64;
+        let full = args.get("full").and_then(Value::as_bool).unwrap_or(false);
+        let (bytes, said) = capture_page(page, number("width", 1280.0), number("height", 800.0), number("scale", 2.0), wait, full).map_err(|e| format!("capture failed: {e}"))?;
+        title = said;
         bytes
     } else if let Some(file) = file {
         std::fs::read(file).map_err(|e| format!("cannot read {file}: {e}"))?
@@ -896,7 +953,7 @@ mod tests {
         // "→ konuşmayı<br>öğreniyor" has a <br> child, so it was not a leaf
         // and its text was never measured: it sat on the frame's bottom edge
         // and nothing reported it.
-        let tool = include_str!("../tools/preview-frames.mjs");
+        let tool = MEASURE_JS;
         assert!(tool.contains("n.nodeType === 3 && n.textContent.trim()"), "an element's own text nodes are not looked at");
         assert!(tool.contains("if (el.firstElementChild && !own.length) continue;"), "elements with children and text of their own are skipped");
         assert!(!tool.contains("el.tagName === 'STYLE' || el.firstElementChild) continue"), "the old leaf-only rule is back");
@@ -951,7 +1008,7 @@ mod tests {
 
     #[test]
     fn measured_boxes_become_problems_and_overlaps() {
-        // Boxes as tools/preview-frames.mjs measured them on the sample film
+        // Boxes as assets/stage/measure.js measured them on the sample film
         // while its title was too large: 104 px type ran off both sides.
         let frames = vec![
             frame(

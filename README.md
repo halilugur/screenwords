@@ -103,10 +103,11 @@ sw validate some-package.swanim.zip    # lint a .swanim animation package
 sw tts "Merhaba dünya" --lang tr --out merhaba.wav   # --rate 0.6-1.5, 1 = calm narration
 ```
 
-MP4 export drives headless Chrome the same way the editor does:
+MP4 export is the same binary: it drives headless Chrome itself, the way the
+editor does (no Node, no helper scripts):
 
 ```bash
-node tools/render-mp4.mjs --html hi.html --out hi.mp4
+sw render examples/hello --out hi.mp4      # or: sw render hi.html --out hi.mp4
 ```
 
 ## The document and its tools
@@ -125,7 +126,7 @@ writes that one document through the edit engine:
                             project.json ◄── screenwords CLI (validate, cut,
                                    │          anchor, srt, chapters, render)
                                    ▼
-                     player.html ──► render-mp4.mjs ──► film.mp4
+                     player.html ──► screenwords render ──► film.mp4
 ```
 
 ### MCP surface
@@ -152,7 +153,7 @@ Tools: `get_project`, `get_transcript`, `find_in_transcript`, `list_chapters`,
 
 An agent designs with the same loop a person would. `list_components
 {componentId}` lists every param that component's renderer really reads
-(generated from the renderers by `tools/build-param-docs.mjs`), an edit warns
+(generated from the renderers by `screenwords dev param-docs`), an edit warns
 about a param the component ignores, `import_image` brings in a picture or a
 screenshot of a web page, and `preview_frames` returns one contact sheet of
 the film's moments together with what the pixels say: what runs off the

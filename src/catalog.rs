@@ -266,7 +266,7 @@ pub fn params_doc(component_id: &str) -> Option<&'static str> {
 }
 
 /// What every renderer reads from params, generated from the renderers
-/// themselves by tools/build-param-docs.mjs (never edited by hand).
+/// themselves by tools/param-docs.js (never edited by hand).
 const PARAMS_JSON: &str = include_str!("assets/component-params.json");
 
 fn params_table() -> &'static Value {
@@ -514,7 +514,7 @@ mod tests {
     #[test]
     fn every_catalog_id_documents_the_params_its_renderer_reads() {
         for id in all_ids() {
-            assert!(param_keys(id).is_some(), "{id} has no entry in component-params.json (run node tools/build-param-docs.mjs)");
+            assert!(param_keys(id).is_some(), "{id} has no entry in component-params.json (run screenwords dev param-docs)");
         }
         // What the renderers really read — the cases the catalog used to hide.
         let pill = param_keys("badgePill").unwrap();
@@ -556,14 +556,8 @@ mod tests {
 
     #[test]
     fn the_params_file_matches_the_renderers() {
-        // Regenerate from the component modules and compare; without node on
-        // PATH there is nothing to run the generator with.
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let out = match std::process::Command::new("node").arg(root.join("tools/build-param-docs.mjs")).arg("--check").output() {
-            Ok(out) => out,
-            Err(_) => return,
-        };
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        // Regenerate from the component modules and compare.
+        crate::devtools::must_pass("param-docs", &["--check"]);
     }
 
     #[test]

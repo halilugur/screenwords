@@ -22,6 +22,8 @@
 pub mod align;
 pub mod audio;
 pub mod catalog;
+pub mod chrome;
+pub mod devtools;
 pub mod edits;
 pub mod http;
 pub mod httpd;
@@ -30,6 +32,7 @@ pub mod json;
 pub mod look;
 pub mod mcp;
 pub mod mcp_proxy;
+pub mod mp4;
 pub mod preview;
 pub mod project;
 pub mod rational;

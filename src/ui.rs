@@ -935,12 +935,10 @@ fn note_sound(result: &mut Value, project: &crate::project::Project, base: &std:
     }
 }
 
-/// A real render to `<slug>.mp4` next to the project: one headless Chrome
-/// draws every frame at i/fps and streams it to ffmpeg (the hardware encoder
-/// where there is one), and the narration embedded in the page is muxed in.
-/// One render at a time.
-/// Renders the project to `<slug>.mp4` in `base`, calling `progress(frame,
-/// frames)` as the render script reports frames written.
+/// A real render to `<slug>.mp4` next to the project ([`crate::mp4`]): one
+/// headless Chrome draws every frame at i/fps and the narration is muxed in.
+/// `progress(frame, frames)` is called as frames are written. One render at
+/// a time.
 pub fn render_video(project: &crate::project::Project, base: &std::path::Path, progress: &dyn Fn(u64, u64)) -> Result<Value, String> {
     if MP4_BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return Err("a render is already running".into());
@@ -951,42 +949,14 @@ pub fn render_video(project: &crate::project::Project, base: &std::path::Path, p
         let player = base.join(format!(".{slug}-player.html"));
         std::fs::write(&player, html.as_bytes()).map_err(|e| format!("cannot write the player: {e}"))?;
         let mp4 = base.join(format!("{slug}.mp4"));
-        let tool = render_tool()?;
-        let mut child = std::process::Command::new("node")
-            .arg(&tool)
-            .arg("--html")
-            .arg(&player)
-            .arg("--out")
-            .arg(&mp4)
-            .arg("--fps")
-            .arg(format!("{:.0}", project.settings().fps()))
-            .args(project.settings().export_loudness().map(|(lufs, peak)| vec!["--loudness".to_string(), lufs.to_string(), "--true-peak".to_string(), peak.to_string()]).unwrap_or_default())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("cannot start node: {e}"))?;
-        let mut stderr = child.stderr.take().expect("piped stderr");
-        let errors = std::thread::spawn(move || {
-            let mut text = String::new();
-            let _ = std::io::Read::read_to_string(&mut stderr, &mut text);
-            text
-        });
-        let mut report = None;
-        if let Some(stdout) = child.stdout.take() {
-            for line in std::io::BufRead::lines(std::io::BufReader::new(stdout)).map_while(Result::ok) {
-                if let Some((done, total)) = frames_written(&line) {
-                    progress(done, total);
-                } else if let Some(measured) = line.strip_prefix("report ") {
-                    report = Value::parse(measured).ok();
-                }
+        let options = crate::mp4::Options { fps: project.settings().fps(), loudness: project.settings().export_loudness(), ..Default::default() };
+        let rendered = crate::mp4::render(&player, &mp4, &options, &|step| {
+            if let crate::mp4::Progress::Frame { done, total } = step {
+                progress(done, total);
             }
-        }
-        let status = child.wait().map_err(|e| format!("render: {e}"))?;
-        let err = errors.join().unwrap_or_default();
+        });
         let _ = std::fs::remove_file(&player);
-        if !status.success() {
-            return Err(format!("render failed: {}", err.trim().lines().last().unwrap_or("no output")));
-        }
+        let report = rendered.map_err(|e| format!("render failed: {e}"))?;
         let bytes = std::fs::metadata(&mp4).map(|m| m.len()).unwrap_or(0);
         let mut r = Value::obj();
         r.set("name", Value::str(&format!("{slug}.mp4")));
@@ -999,7 +969,7 @@ pub fn render_video(project: &crate::project::Project, base: &std::path::Path, p
         // What the file holds, measured after it was written: no second
         // look with ffprobe is needed to trust it.
         for key in ["width", "height", "fps", "frames", "sound"] {
-            if let Some(v) = report.as_ref().and_then(|m| m.get(key)).filter(|v| !v.is_null()) {
+            if let Some(v) = report.get(key).filter(|v| !v.is_null()) {
                 r.set(key, v.clone());
             }
         }
@@ -1008,20 +978,6 @@ pub fn render_video(project: &crate::project::Project, base: &std::path::Path, p
     })();
     MP4_BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
     result
-}
-
-/// Where tools/render-mp4.mjs lives: next to the binary, or in the source tree
-/// when running out of target/debug.
-/// `frame 120/900 (…)` from the render script: frames written so far.
-fn frames_written(line: &str) -> Option<(u64, u64)> {
-    let rest = line.trim().strip_prefix("frame ")?;
-    let (done, rest) = rest.split_once('/')?;
-    let total: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    Some((done.parse().ok()?, total.parse().ok()?))
-}
-
-fn render_tool() -> Result<std::path::PathBuf, String> {
-    crate::preview::tool_path("render-mp4.mjs")
 }
 
 /// The plain letter(s) an accented Latin letter is filed under, so a name in
@@ -1477,14 +1433,6 @@ mod tests {
     }
 
     #[test]
-    fn render_progress_is_read_from_the_script_lines() {
-        assert_eq!(frames_written("frame 300/1574 (41.2 fps, 3 overlay snapshots)"), Some((300, 1574)));
-        assert_eq!(frames_written("frame 1574/1574 (40.0 fps)"), Some((1574, 1574)));
-        assert_eq!(frames_written("rendering 1574 frames at 1080x1920 30fps"), None);
-        assert_eq!(frames_written("done out.mp4 in 39.1s"), None);
-    }
-
-    #[test]
     fn the_editor_mixes_the_film_sound_once_per_change_of_it() {
         // A 14-minute film's mix took 2.7 s and 80 MB, and the browser asks
         // for it in many byte ranges: every seek mixed it again.
@@ -1568,11 +1516,6 @@ mod tests {
         assert!(res.extra_headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("content-disposition")
             && v.contains("attachment") && v.contains("a-short-history.mp4")));
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn the_render_helper_is_found_from_the_project() {
-        assert!(render_tool().is_ok(), "tools/render-mp4.mjs is missing");
     }
 
     #[test]

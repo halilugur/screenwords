@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /*
  * Writes what an agent needs to know about the component library, read off
  * the library itself:
@@ -10,8 +9,8 @@
  *                                      parameters and the comment written
  *                                      above it
  *
- *   node tools/build-param-docs.mjs            # rewrite the files
- *   node tools/build-param-docs.mjs --check    # exit 1 when one is stale
+ *   screenwords dev param-docs            # rewrite the files
+ *   screenwords dev param-docs --check    # exit 1 when one is stale
  *
  * Nothing here is written by hand. Each id is drawn through the shared chain
  * (the same modules the player and the editor embed) with params that record
@@ -26,12 +25,7 @@
  * codeOverlay_<slug> id), and add_component / update_component warn about a
  * param the component never reads.
  */
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import vm from 'node:vm';
-
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const root = '';
 const dir = join(root, 'src', 'assets', 'components');
 const outPath = join(root, 'src', 'assets', 'component-params.json');
 const toolkitPath = join(root, 'src', 'assets', 'toolkit-api.json');
@@ -279,7 +273,7 @@ if (process.argv.includes('--check')) {
     let current = '';
     try { current = readFileSync(path, 'utf8'); } catch { /* missing counts as stale */ }
     if (current !== want) {
-      console.error(`${path} is stale: run \`node tools/build-param-docs.mjs\``);
+      console.error(`${path} is stale: run \`screenwords dev param-docs\``);
       process.exit(1);
     }
   }

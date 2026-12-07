@@ -707,12 +707,12 @@ deterministic spring on any signal), `sw.parsePath`, `sw.pathLength`,
 The full list is never out of date: `list_components {componentId:
 'codeOverlay_<slug>'}` returns every toolkit function with its parameters and
 the comment written above it in the source (`toolkit`), and what the frame
-adds (`frame`). `tools/build-param-docs.mjs` generates it and refuses a
+adds (`frame`). `screenwords dev param-docs` (tools/param-docs.js) generates it and refuses a
 function that has no comment.
 
 A code overlay that throws skips its own drawing for that frame (with one
 console warning per code version); the rest of the frame still renders.
-`node tools/test-draw.mjs` (run by `cargo test`) checks this toolkit,
+`screenwords dev test-draw` (tools/test-draw.js, run by `cargo test`) checks this toolkit,
 including the anatomy rules every pose must keep (bone lengths, elbows
 that never fold back, relaxed arms beside the ribcage with the elbow at the
 waist, straight standing legs with the feet on the ground, seated knees over

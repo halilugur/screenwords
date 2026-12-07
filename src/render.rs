@@ -577,38 +577,25 @@ mod tests {
         let script = format!(
             "{}\nconst ws = 'Şifrelerini internette başkalarının okuyamaması için yapay zekâ kullanılıyor.'.split(' ')\
              .map((text, i) => ({{ text, start: i, end: i + 0.8 }}));\
-             console.log(JSON.stringify(swCaptionPhrases(ws).map(p => p.words.map(w => w.text))));",
+             JSON.stringify(swCaptionPhrases(ws).map(p => p.words.map(w => w.text)));",
             &COMPONENTS[from..to]
         );
-        let out = match std::process::Command::new("node").arg("-e").arg(&script).output() {
-            Ok(out) => out,
-            Err(_) => return,
-        };
-        let got = String::from_utf8_lossy(&out.stdout);
+        if !crate::chrome::chrome_path().exists() {
+            return;
+        }
+        let got = crate::chrome::Chrome::open().and_then(|mut chrome| chrome.evaluate(&script)).unwrap();
         assert_eq!(
-            got.trim(),
-            r#"[["Şifrelerini","internette"],["başkalarının","okuyamaması","için"],["yapay","zekâ","kullanılıyor."]]"#,
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
+            got.as_str(),
+            Some(r#"[["Şifrelerini","internette"],["başkalarının","okuyamaması","için"],["yapay","zekâ","kullanılıyor."]]"#)
         );
     }
 
     #[test]
     fn drawing_toolkit_math_checks_pass() {
-        // tools/test-draw.mjs runs the vector/figure modules' pure math (path
-        // parse, trim, morph, viewBox fit, layout, springs, IK, visemes) in
-        // node. Without node on PATH there is nothing to run it with.
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let out = match std::process::Command::new("node").arg(root.join("tools/test-draw.mjs")).output() {
-            Ok(out) => out,
-            Err(_) => return,
-        };
-        assert!(
-            out.status.success(),
-            "drawing toolkit checks failed:\n{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
+        // tools/test-draw.js runs the vector/figure modules' pure math (path
+        // parse, trim, morph, viewBox fit, layout, springs, IK, visemes) and
+        // draws every catalog id on a recording canvas.
+        crate::devtools::must_pass("test-draw", &[]);
     }
 
     #[test]
@@ -673,7 +660,7 @@ mod tests {
         // captions fell back to 1x.
         assert_eq!(COMPONENTS.matches("function swOverlayScale(").count(), 1);
         assert!(COMPONENTS.contains("el.style.setProperty('--wx', s.wx.toFixed(4))"), "the stage scale sets no width scale");
-        for (text, name) in [(include_str!("assets/player.html"), "player"), (include_str!("assets/editor.html"), "editor"), (include_str!("../tools/stage-page.mjs"), "render")] {
+        for (text, name) in [(include_str!("assets/player.html"), "player"), (include_str!("assets/editor.html"), "editor"), (include_str!("assets/stage/stage.js"), "render")] {
             assert!(text.contains("swSetStageScale("), "the {name} does not set its stage through the shared scale");
             assert!(!text.contains("setProperty('--sx'"), "the {name} still sets its own overlay scale");
         }
@@ -726,7 +713,7 @@ mod tests {
             assert!(!page.contains("attachShadow"), "the {name} grew its own HTML scene code");
         }
         // A renderer that snapshots the DOM on change asks whether a scene is on show.
-        assert!(include_str!("../tools/render-mp4.mjs").contains("swHtmlKey()"));
+        assert!(include_str!("assets/stage/fast.js").contains("swHtmlKey()"));
     }
 
     #[test]
