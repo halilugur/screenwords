@@ -147,6 +147,9 @@ writes that one document through the edit engine:
              "SCREENWORDS_MCP_PORT": "7846" } } } }
 ```
 
+An editor left running across a rebuild keeps answering with the old program;
+every tool result then carries `editorOutdated`, which says to restart it.
+
 The token is new on every start. To register the client once, start the
 editor with the same `SCREENWORDS_MCP_TOKEN` (16-128 characters of
 `A-Z a-z 0-9 - _`) and it keeps that token across restarts.

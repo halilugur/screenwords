@@ -261,6 +261,8 @@ impl McpServer {
         bundle_path: Option<std::path::PathBuf>,
         fixed: Option<String>,
     ) -> (Arc<McpServer>, String) {
+        // Noted now, at the start, to tell later whether the program was rebuilt since.
+        let _ = outdated_build();
         // Token: 32 hex chars of entropy, printed in ready.json.
         let mut seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -511,7 +513,14 @@ pub fn handle_mcp(server: &Arc<McpServer>, request: &Request) -> Response {
                 call_tool(server, &mut doc, &name, &arguments)
             };
             match outcome {
-                Ok(result) => {
+                Ok(mut result) => {
+                    // An editor left running across a rebuild keeps answering
+                    // with the old program: say so where the caller reads.
+                    if let Some(note) = outdated_build() {
+                        if result.as_object().is_some() {
+                            result.set("editorOutdated", Value::str(&note));
+                        }
+                    }
                     let mut r = Value::obj();
                     r.set("isError", Value::Bool(false));
                     r.set(
@@ -563,6 +572,22 @@ pub fn follow_disk(place: &Place, document: &Mutex<Document>) {
     }
 }
 
+/// When this program's file was last written, as it was when the process
+/// started (None where the file cannot be read).
+fn build_time() -> Option<std::time::SystemTime> {
+    std::fs::metadata(std::env::current_exe().ok()?).ok()?.modified().ok()
+}
+
+/// Says so when the program's file on disk is newer than the one this
+/// process was started from: it was rebuilt, and this editor still runs the
+/// old code until it is started again.
+pub fn outdated_build() -> Option<String> {
+    static STARTED_FROM: std::sync::OnceLock<Option<std::time::SystemTime>> = std::sync::OnceLock::new();
+    let started = (*STARTED_FROM.get_or_init(build_time))?;
+    let now = build_time()?;
+    (now > started).then(|| "this editor was started from an older build of screenwords than the one now on disk: restart it (screenwords app <project>) to use the new one".to_string())
+}
+
 /// A refused tool call as the caller reads it: `{error, message}`.
 fn error_value(e: &EditError) -> Value {
     let mut err = Value::obj();
@@ -586,11 +611,6 @@ pub fn call_on_bundle(bundle: &std::path::Path, tool: &str, args: &Value) -> Res
     call_tool(&server, &mut doc, tool, &args).map_err(|e| error_value(&e))
 }
 
-/// The document-local tool dispatch (single-edit tools route through
-/// `apply_edits` so every change is one undo step, like the app).
-///
-/// `pub(crate)` because the web editor's `/api/synthesize` drives the same
-/// tool: one implementation of narration for MCP and the UI.
 /// The version of the tool surface: the tools' names and the arguments each
 /// takes, which callers (an agent's prompts, a channel's pipeline) are
 /// written against. It goes up by one when a tool or an argument is taken
@@ -681,6 +701,11 @@ pub fn tools_list_result() -> Value {
 
 const TOOLS_TTL_MS: i64 = 3_600_000;
 
+/// The document-local tool dispatch (single-edit tools route through
+/// `apply_edits` so every change is one undo step, like the app).
+///
+/// `pub(crate)` because the web editor's `/api/synthesize` drives the same
+/// tool: one implementation of narration for MCP and the UI.
 pub(crate) fn call_tool(server: &McpServer, doc: &mut Document, name: &str, args: &Value) -> Result<Value, EditError> {
     match name {
         "get_project" => Ok(project_summary(doc)),
