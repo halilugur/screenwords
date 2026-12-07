@@ -750,4 +750,33 @@ mod tests {
         assert!(embedded_sound(&page).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn an_html_scene_that_stands_still_reads_as_the_same_picture() {
+        // The render paints the overlays again only when they change. A scene
+        // whose animations have run out is the same picture frame after
+        // frame, and says so; one in the middle of an animation is not.
+        if !chrome_for_tests() {
+            return;
+        }
+        let dir = temp_dir("sw-key-").unwrap();
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/scenes");
+        let project = crate::project::load_bundle(&base).unwrap();
+        let page = dir.join("scenes.html");
+        std::fs::write(&page, crate::render::render_html_in(&project, Some(&base))).unwrap();
+        let mut stage = Stage::open(&page).unwrap();
+        let mut key = |time: f64| -> String {
+            stage.draw(time).unwrap();
+            stage.chrome.evaluate("swHtmlKey()").unwrap().as_str().unwrap().to_string()
+        };
+        // 0.1 s and 0.2 s: the title is still coming in.
+        assert_ne!(key(0.1), key(0.2));
+        // 2.6 s and 3.2 s: everything in the first scene has arrived.
+        let (still, later) = (key(2.6), key(3.2));
+        assert!(!still.is_empty());
+        assert_eq!(still, later);
+        // Another scene is another picture.
+        assert_ne!(still, key(8.0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -14,6 +14,8 @@
        only when asked, so stop its loop (it would redraw the whole scene
        60 times a second behind the render's back). */
     cancelAnimationFrame(raf);
+    /* the browser's own, kept for whoever must wait for a frame of its rendering */
+    window.__nextFrame = window.requestAnimationFrame.bind(window);
     window.requestAnimationFrame = () => 0;
     const W = D.width || 1080, H = D.height || 1920;
     const box = document.getElementById('stage-box');
@@ -40,11 +42,16 @@
       throw new Error('stage is ' + r.width + 'x' + r.height + ' at ' + r.left + ',' + r.top + ', canvas ' + canvas.width + 'x' + canvas.height + ', not the ' + W + 'x' + H + ' frame');
     return JSON.stringify({ width: W, height: H, duration: D.duration || 0 });
   },
-  /* Webfonts must be in before the first frame, or early captions are set
-     in the fallback face. */
+  /* Every face the page carries is loaded before the first frame, not just
+     the ones on show now: a face is otherwise fetched the first time a
+     weight or a letter needs it, and the frames until it arrives are set
+     in the fallback face — which frames, depends on how fast they are drawn. */
   async fonts() {
+    if (document.fonts) {
+      await Promise.all([...document.fonts].map(face => face.load().catch(() => null)));
+      await document.fonts.ready;
+    }
     t = 12; safeDraw();
-    if (document.fonts && document.fonts.ready) await document.fonts.ready;
     return true;
   },
   /* Pictures load after the first draw that asks for them; a frame drawn

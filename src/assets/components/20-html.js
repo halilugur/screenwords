@@ -35,11 +35,17 @@ const SW_HTML_BASE = SW_RESET_CSS + '\n:host { all: initial; position: absolute;
 
 const SW_HTML_THEME = [['paper', '--paper'], ['ink', '--ink'], ['accent', '--accent'], ['accent2', '--accent2'], ['accentInk', '--accent-ink']];
 
-/* Changes on every frame an HTML scene is on show, empty when none is: a
-   renderer that snapshots the DOM only when it changes reads this, because
-   seeking an animation changes the picture without changing the markup. */
+/* What the HTML scenes on show look like, as a string: the same on two
+   frames exactly when the scenes are the same picture on both, empty when
+   none is on show. A renderer that paints the DOM only when it changes
+   reads this, because seeking an animation changes the picture without
+   changing the markup. It holds, for every scene on show, its source, which
+   of its elements have come in or gone, where each of its animations is
+   (one that has run out stays where it ended) and — only for a scene whose
+   CSS reads the film's time (--t, --p, --since) — the time itself. */
 let swHtmlFrame = '';
 function swHtmlKey() { return swHtmlFrame; }
+const SW_HTML_READS_TIME = /var\(\s*--(t|p|since)\b/;
 
 /* A scene's caption tones from its captionColor (#RRGGBB): the spoken word in the colour itself, the other
    words in a light tint of it and the caption band in a dark shade of it, so the captions read as part of the
@@ -102,6 +108,7 @@ function swHtmlOverlays(canvas, comps, time, env) {
     if (!all.some(c => c.id === id)) host.remove();
     else if (!active.some(c => c.id === id)) host.style.display = 'none';
   }
+  const looks = [];
   for (const c of active) {
     const p = c.params || {};
     let host = hosts.get(c.id);
@@ -114,6 +121,8 @@ function swHtmlOverlays(canvas, comps, time, env) {
     const source = String(p.css || '') + '\u0000' + String(p.html || '');
     if (host._swSource !== source) {
       host._swSource = source;
+      host._swVersion = (host._swVersion || 0) + 1;
+      host._swReadsTime = SW_HTML_READS_TIME.test(source);
       const style = document.createElement('style');
       style.textContent = SW_HTML_BASE + '\n' + String(p.css || '');
       const body = document.createElement('template');
@@ -134,13 +143,17 @@ function swHtmlOverlays(canvas, comps, time, env) {
     for (const [k, name] of [['band', '--caption-band'], ['base', '--caption-base'], ['word', '--caption-word']]) {
       if (tones) s.setProperty(name, tones[k]); else s.removeProperty(name);
     }
+    /* what this scene looks like now, for swHtmlKey */
+    const look = [c.id, host._swVersion, s.zIndex, s.transform, host._swReadsTime ? time.toFixed(4) : ''];
     /* spoken-word gates */
     const root = host.shadowRoot;
     for (const el of root.querySelectorAll('[data-at], [data-until]')) {
       const from = el.dataset.at ? startOf(el.dataset.at) : c.start;
       const to = el.dataset.until ? startOf(el.dataset.until) : null;
-      el.classList.toggle('on', from != null && time >= from);
-      el.classList.toggle('off', to != null && time >= to);
+      const on = from != null && time >= from, off = to != null && time >= to;
+      el.classList.toggle('on', on);
+      el.classList.toggle('off', off);
+      look.push(on ? (off ? 2 : 1) : 0);
       if (el.dataset.at) el.style.setProperty('--since', (from == null ? -1 : time - from).toFixed(4));
     }
     /* every animation is where the film is, not where the clock is */
@@ -150,7 +163,11 @@ function swHtmlOverlays(canvas, comps, time, env) {
       const from = gate ? startOf(gate.dataset.at) : c.start;
       a.pause();
       a.currentTime = from == null ? 0 : Math.max(0, time - from) * 1000;
+      /* where it is within its run: the same before it starts and after it ends */
+      const at = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null;
+      look.push(at ? at.currentIteration + ':' + (at.progress == null ? 'x' : at.progress.toFixed(5)) : a.currentTime);
     }
+    looks.push(look.join(','));
   }
-  swHtmlFrame = active.length ? time.toFixed(4) : '';
+  swHtmlFrame = looks.join('|');
 }

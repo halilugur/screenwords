@@ -105,7 +105,9 @@ const FAST_JS: &str = include_str!("assets/stage/fast.js");
 fn encode_picture(stage: &mut Stage, fps: f64, frames: u64, writer: &mut Writer, started: Instant, progress: &dyn Fn(Progress)) -> Result<VideoCodec, String> {
     let kbps = bitrate_kbps(stage.width, stage.height, fps);
     let only = std::env::var("SW_VIDEO_CODEC").unwrap_or_default();
-    let how = stage.chrome.evaluate(&format!("window.__videoCodec = {}; window.__fast = {FAST_JS}; __fast.init({fps}, {kbps})", Value::str(&only)))?;
+    // SW_OVERLAYS=screenshot keeps the overlays out of the page's own painting, for comparing the two ways.
+    let overlays = std::env::var("SW_OVERLAYS").unwrap_or_default();
+    let how = stage.chrome.evaluate(&format!("window.__videoCodec = {}; window.__overlays = {}; window.__prints = {}; window.__cpuOut = {}; window.__fast = {FAST_JS}; __fast.init({fps}, {kbps})", Value::str(&only), Value::str(&overlays), if std::env::var_os("SW_RENDER_STATS").is_some() { "[]" } else { "null" }, std::env::var_os("SW_CPU_OUT").is_some()))?;
     let how = told(how).ok_or("this Chrome cannot encode video (no VideoEncoder for H.264 or VP9)")?;
     let text = |key: &str| how.get(key).and_then(Value::as_str).unwrap_or("");
     progress(Progress::Started(&format!("rendering {frames} frames at {:.0}x{:.0} {fps}fps (in-page {})", stage.width, stage.height, text("how"))));
@@ -118,12 +120,19 @@ fn encode_picture(stage: &mut Stage, fps: f64, frames: u64, writer: &mut Writer,
         Ok(())
     };
     let (mut i, mut shown) = (0u64, 0u64);
+    // Where the time goes, for SW_RENDER_STATS: snapshots taken, and the seconds in taking them and in handing them back.
+    let (mut snapshots, mut taking, mut handing) = (0u64, 0f64, 0f64);
     while i < frames {
         let run = stage.chrome.evaluate(&format!("__fast.run({i}, {})", frames.min(i + 90)))?;
         let next = run.get("next").and_then(Value::as_i64).ok_or("the page lost count of its frames")? as u64;
         if run.get("need").and_then(Value::as_bool) == Some(true) {
+            let before = Instant::now();
             let shot = stage.screenshot(1.0, None, true)?;
+            taking += before.elapsed().as_secs_f64();
+            let before = Instant::now();
             stage.chrome.evaluate(&format!("__fast.overlay({next}, '{shot}')"))?;
+            handing += before.elapsed().as_secs_f64();
+            snapshots += 1;
             i = next + 1;
         } else {
             i = next;
@@ -137,7 +146,16 @@ fn encode_picture(stage: &mut Stage, fps: f64, frames: u64, writer: &mut Writer,
     stage.chrome.evaluate("__fast.finish()")?;
     if std::env::var_os("SW_RENDER_STATS").is_some() {
         let stats = stage.chrome.evaluate("JSON.stringify(__fast.stats())")?;
-        eprintln!("page ms: {} ({:.1} s in all)", stats.as_str().unwrap_or(""), started.elapsed().as_secs_f64());
+        // The frames' fingerprints: two renders can be compared frame by frame.
+        if let Some(prints) = told(stage.chrome.evaluate("__fast.prints()")?) {
+            eprintln!("frames: fingerprint {} of {} frames", prints.get("all").and_then(Value::as_i64).unwrap_or(0), prints.get("frames").and_then(Value::as_array).map_or(0, |f| f.len()));
+            let list: Vec<String> = prints.get("frames").and_then(Value::as_array).unwrap_or(&[]).iter().map(|p| p.to_string()).collect();
+            // SW_RENDER_STATS=some.txt keeps them, one a line.
+            if let Some(file) = std::env::var("SW_RENDER_STATS").ok().filter(|v| v.ends_with(".txt")) {
+                let _ = std::fs::write(file, list.join("\n"));
+            }
+        }
+        eprintln!("page ms: {} ({:.1} s in all); {snapshots} snapshots of {frames} frames: {taking:.1} s taking them, {handing:.1} s handing them back", stats.as_str().unwrap_or(""), started.elapsed().as_secs_f64());
     }
     flush(stage)?;
     if text("codec") != "avc" {
