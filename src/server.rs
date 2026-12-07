@@ -591,12 +591,60 @@ pub fn call_on_bundle(bundle: &std::path::Path, tool: &str, args: &Value) -> Res
 ///
 /// `pub(crate)` because the web editor's `/api/synthesize` drives the same
 /// tool: one implementation of narration for MCP and the UI.
+/// The version of the tool surface: the tools' names and the arguments each
+/// takes, which callers (an agent's prompts, a channel's pipeline) are
+/// written against. It goes up by one when a tool or an argument is taken
+/// away or changes its meaning; adding a tool or an argument leaves it. A
+/// caller written for one number works with every binary that says the same
+/// number. The surface itself is recorded in tests/golden/tools.json, and
+/// `cargo test` fails when it changes without the record — and without this
+/// number, when the change takes something away.
+pub const TOOLS_VERSION: i64 = 1;
+
+/// The tool surface as data: {toolsVersion, tools: {name: [argument names]},
+/// edits: [the tools apply_edits takes]}, names sorted.
+pub fn tool_surface() -> Value {
+    let mut names: Vec<&str> = TOOLS.iter().map(|t| t.name).collect();
+    names.sort_unstable();
+    let mut tools = Value::obj();
+    for name in names {
+        let mut args: Vec<String> = Value::parse(tool_properties(name)).ok().and_then(|p| p.as_object().map(|o| o.iter().map(|(k, _)| k.clone()).collect())).unwrap_or_default();
+        args.sort_unstable();
+        tools.set(name, Value::Array(args.iter().map(|a| Value::str(a)).collect()));
+    }
+    let mut surface = Value::obj();
+    surface.set("toolsVersion", Value::Int(TOOLS_VERSION));
+    surface.set("tools", tools);
+    surface.set("edits", Value::Array(crate::edits::EDIT_TOOLS.iter().map(|t| Value::str(t)).collect()));
+    surface
+}
+
+/// What a caller written for the surface `was` would miss in `is`: tools and
+/// arguments that are gone.
+pub fn surface_losses(was: &Value, is: &Value) -> Vec<String> {
+    let tools = |v: &Value| -> Vec<(String, Vec<String>)> {
+        v.get("tools").and_then(Value::as_object).unwrap_or(&[]).iter().map(|(name, args)| (name.clone(), args.as_array().unwrap_or(&[]).iter().filter_map(Value::as_str).map(str::to_string).collect())).collect()
+    };
+    let now = tools(is);
+    let edits = |v: &Value| -> Vec<String> { v.get("edits").and_then(Value::as_array).unwrap_or(&[]).iter().filter_map(Value::as_str).map(str::to_string).collect() };
+    let kept = edits(is);
+    let mut gone: Vec<String> = edits(was).into_iter().filter(|e| !kept.contains(e)).map(|e| format!("the edit {e}")).collect();
+    for (name, args) in tools(was) {
+        match now.iter().find(|(n, _)| *n == name) {
+            None => gone.push(format!("the tool {name}")),
+            Some((_, kept)) => gone.extend(args.iter().filter(|a| !kept.contains(a)).map(|a| format!("{name}'s argument {a}"))),
+        }
+    }
+    gone
+}
+
 /// The `initialize` result: also answered by the stdio proxy while the
 /// editor is still starting, so both must say the same.
 pub fn initialize_result() -> Value {
     let mut info = Value::obj();
     info.set("name", Value::str("screenwords"));
     info.set("version", Value::str(crate::VERSION));
+    info.set("toolsVersion", Value::Int(TOOLS_VERSION));
     let mut caps = Value::obj();
     caps.set("tools", Value::obj());
     let mut result = Value::obj();

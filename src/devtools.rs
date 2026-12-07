@@ -14,6 +14,9 @@
 //!   golden       what the renderers draw, against tests/golden: every
 //!                catalog component's painted box in both frame shapes, and
 //!                the sample film's frames; --update records them anew
+//!   tools        the tool surface (names and arguments) against
+//!                tests/golden/tools.json; --update records it, and refuses
+//!                when something was taken away under the same TOOLS_VERSION
 
 use crate::json::Value;
 use std::path::{Path, PathBuf};
@@ -264,6 +267,35 @@ pub fn golden(update: bool) -> Result<Vec<String>, String> {
     Ok(changes)
 }
 
+/// The tool surface against its record (tests/golden/tools.json). Ok(None)
+/// when they agree; Ok(Some(why)) when they do not. `update` writes the
+/// record instead — unless a tool or an argument is gone and TOOLS_VERSION
+/// is still the recorded one: callers written for that number would break
+/// without being told.
+pub fn tools(update: bool) -> Result<Option<String>, String> {
+    let path = root()?.join("tests/golden/tools.json");
+    let now = crate::server::tool_surface();
+    let recorded = std::fs::read_to_string(&path).ok().and_then(|text| Value::parse(&text).ok());
+    let version = |v: &Value| v.get("toolsVersion").and_then(Value::as_i64).unwrap_or(0);
+    let losses = recorded.as_ref().map(|was| crate::server::surface_losses(was, &now)).unwrap_or_default();
+    let unannounced = recorded.as_ref().is_some_and(|was| !losses.is_empty() && version(was) == version(&now));
+    if unannounced {
+        return Ok(Some(format!("{} gone from the tool surface with TOOLS_VERSION still {}: callers written for it would break. Bring it back, or raise TOOLS_VERSION in src/server.rs and record with `screenwords dev tools --update`", losses.join(", "), version(&now))));
+    }
+    if update {
+        // One tool a line, so a change is one line of the diff.
+        let rows: Vec<String> = now.get("tools").and_then(Value::as_object).unwrap_or(&[]).iter().map(|(name, args)| format!("  {}: {args}", Value::str(name))).collect();
+        let text = format!("{{\n\"toolsVersion\": {},\n\"tools\": {{\n{}\n}},\n\"edits\": {}\n}}\n", version(&now), rows.join(",\n"), now.get("edits").unwrap_or(&Value::Null));
+        std::fs::create_dir_all(path.parent().expect("a folder")).and_then(|_| std::fs::write(&path, text)).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        return Ok(None);
+    }
+    match recorded {
+        Some(was) if was == now => Ok(None),
+        Some(_) => Ok(Some("the tool surface changed (a tool or an argument was added, or TOOLS_VERSION raised): record it with `screenwords dev tools --update`".into())),
+        None => Ok(Some("no record at tests/golden/tools.json: run `screenwords dev tools --update`".into())),
+    }
+}
+
 /// For tests: the script must end well. Without Chrome on this machine
 /// there is nothing to run it with, and the test passes unrun.
 #[cfg(test)]
@@ -293,6 +325,21 @@ mod tests {
         }
         let changes = golden(false).unwrap();
         assert!(changes.is_empty(), "{} change(s):\n{}", changes.len(), changes.join("\n"));
+    }
+
+    #[test]
+    fn the_tool_surface_is_as_recorded() {
+        assert_eq!(tools(false).unwrap(), None);
+    }
+
+    #[test]
+    fn a_tool_or_an_argument_taken_away_is_a_loss_and_an_added_one_is_not() {
+        let was = Value::parse(r#"{"toolsVersion": 1, "tools": {"a": ["x", "y"], "b": []}}"#).unwrap();
+        let is = Value::parse(r#"{"toolsVersion": 1, "tools": {"a": ["x", "z"], "c": ["n"]}}"#).unwrap();
+        assert_eq!(crate::server::surface_losses(&was, &is), vec!["a's argument y", "the tool b"]);
+        let edits = |list: &str| Value::parse(&format!(r#"{{"tools": {{}}, "edits": {list}}}"#)).unwrap();
+        assert_eq!(crate::server::surface_losses(&edits(r#"["cut_range", "set_theme"]"#), &edits(r#"["set_theme", "new_one"]"#)), vec!["the edit cut_range"]);
+        assert!(crate::server::surface_losses(&is, &Value::parse(r#"{"tools": {"a": ["x", "z", "more"], "c": ["n"], "d": []}}"#).unwrap()).is_empty());
     }
 
     #[test]

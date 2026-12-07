@@ -90,15 +90,32 @@ Usage:
       that file's text (relative to the arguments file, else to the current
       folder), so a scene's HTML and CSS can live in files of their own.
   screenwords dev test-draw | param-docs [--check] | fonts | golden [--update]
+                 | tools [--update]
       The repository's own upkeep, from a checkout: the component library's
       checks, the param and toolkit documents read off the renderers, the
       embedded fonts, and golden: what every component and the sample film
-      draw, against the record in tests/golden. Runs in headless Chrome.
+      draw, against the record in tests/golden; tools: the tool surface
+      against its record. Runs in headless Chrome.
+  screenwords tools
+      The tool surface as JSON: {toolsVersion, tools: {name: [arguments]},
+      edits: [the tools apply_edits takes]}.
+      toolsVersion goes up only when a tool or an argument is taken away or
+      changes its meaning; a caller written for one number works with every
+      binary that says it. SCREENWORDS_TOOLS=N in the environment makes any
+      command stop at once when this binary's number is not N.
   screenwords --help | --version
 ";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // A caller written for one tool surface stops here, with the reason,
+    // rather than somewhere inside a tool that has changed.
+    if let Some(wanted) = std::env::var("SCREENWORDS_TOOLS").ok().filter(|w| !w.is_empty()) {
+        if wanted.trim().parse::<i64>().ok() != Some(screenwords::server::TOOLS_VERSION) {
+            eprintln!("screenwords: SCREENWORDS_TOOLS asks for tools {wanted}; this binary has tools {} (screenwords tools lists them)", screenwords::server::TOOLS_VERSION);
+            return ExitCode::from(3);
+        }
+    }
     match run(args) {
         Ok(code) => code,
         Err(message) => {
@@ -120,7 +137,7 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         "--version" | "-V" => {
-            println!("screenwords {}", screenwords::VERSION);
+            println!("screenwords {} (tools {})", screenwords::VERSION, screenwords::server::TOOLS_VERSION);
             Ok(ExitCode::SUCCESS)
         }
         "validate" => cmd_validate(&args[1..]),
@@ -137,6 +154,10 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
         "srt" => cmd_srt(&args[1..]),
         "tts" => cmd_tts(&args[1..]),
         "check-voice" => cmd_check_voice(&args[1..]),
+        "tools" => {
+            println!("{}", screenwords::server::tool_surface().to_string_pretty(false));
+            Ok(ExitCode::SUCCESS)
+        }
         "check" => cmd_check(&args[1..]),
         "dev" => cmd_dev(&args[1..]),
         "mcp" => cmd_mcp(),
@@ -760,6 +781,19 @@ fn cmd_dev(args: &[String]) -> Result<ExitCode, String> {
     let Some(name) = args.first() else {
         return Err(format!("dev needs a script: {}", screenwords::devtools::names().join(", ")));
     };
+    if name == "tools" {
+        let update = args.iter().any(|a| a == "--update");
+        return Ok(match screenwords::devtools::tools(update)? {
+            None => {
+                println!("{}", if update { "recorded tests/golden/tools.json" } else { "tools: the surface is as recorded" });
+                ExitCode::SUCCESS
+            }
+            Some(why) => {
+                eprintln!("{why}");
+                ExitCode::FAILURE
+            }
+        });
+    }
     if name == "golden" {
         let update = args.iter().any(|a| a == "--update");
         let changes = screenwords::devtools::golden(update)?;

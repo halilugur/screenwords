@@ -1,0 +1,33 @@
+{
+"toolsVersion": 1,
+"tools": {
+  "align_transcript": ["assetId","heard","language","model","sayAs","words"],
+  "apply_edits": ["edits","ifRevision","label"],
+  "author_transcript": ["language","text","turns"],
+  "check_film": ["format"],
+  "export_html": [],
+  "export_subtitles": ["format","maxChars"],
+  "find_background": ["atmosphere","duration","file","grade","motion","provider","query","start","url"],
+  "find_in_transcript": ["kind","queries","query"],
+  "get_history": ["limit"],
+  "get_project": [],
+  "get_task": ["taskId","waitSeconds"],
+  "get_transcript": ["end","segmentId","start"],
+  "import_audio": ["align","bpm","fadeIn","fadeOut","file","firstBeat","gainDB","heard","language","model","name","replace","replace","role","sayAs","start"],
+  "import_image": ["file","full","height","name","page","scale","url","wait","width"],
+  "import_video": ["duration","file","fps","name","start","width"],
+  "list_chapters": [],
+  "list_components": ["category","componentId"],
+  "list_notes": [],
+  "open_project": ["create","format","path"],
+  "preview_frames": ["elements","format","name","scale","times"],
+  "redo": [],
+  "render_video": ["format","wait"],
+  "set_scenes": ["css","scenes"],
+  "set_theme": ["accent","accent2","accentInk","ink","look","paper","preset"],
+  "start_from_template": ["language","sections","template"],
+  "synthesize_speech": ["bed","lang","rate","seed","text","voice","voices"],
+  "undo": ["expectLabel"]
+},
+"edits": ["add_audio","add_chapter","add_component","add_music","add_sound","add_track","author_transcript","correct_transcript","cut_range","insert_clip","move_clip","remove_audio","remove_chapter","remove_clip","remove_component","rename_speaker","resolve_note","set_clip_framing_keyframe","set_project_settings","set_scenes","set_theme","snap_cuts_to_beats","trim_clip","update_audio","update_chapter","update_clip","update_component","update_track"]
+}

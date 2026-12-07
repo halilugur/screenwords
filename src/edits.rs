@@ -16,6 +16,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MAX_EDITS: usize = 200;
 
+/// Every tool `apply_edits` takes. Part of the recorded tool surface
+/// ([`crate::server::tool_surface`]): a test holds this list to the tools
+/// the edit engine really answers to.
+pub const EDIT_TOOLS: &[&str] = &[
+    "add_audio", "add_chapter", "add_component", "add_music", "add_sound", "add_track", "author_transcript", "correct_transcript", "cut_range", "insert_clip", "move_clip", "remove_audio",
+    "remove_chapter", "remove_clip", "remove_component", "rename_speaker", "resolve_note", "set_clip_framing_keyframe", "set_project_settings", "set_scenes", "set_theme", "snap_cuts_to_beats",
+    "trim_clip", "update_audio", "update_chapter", "update_clip", "update_component", "update_track",
+];
+
 /// Generates app-style ids: prefix + 8 lowercase base36 chars ("cmp_pb5jmy5f").
 struct IdGen {
     rng: u64,
@@ -3035,6 +3044,18 @@ mod tests {
         assert_eq!(first, music_asset("A film about the sea", r#"{"mood": "wonder"}"#));
         // A seed given is the seed used.
         assert_eq!(music_asset("A film about the sea", r#"{"mood": "wonder", "seed": 7}"#), "ast_music_wonder_7");
+    }
+
+    #[test]
+    fn the_list_of_edit_tools_is_the_tools_the_engine_answers_to() {
+        // Read off the dispatch itself: every `"name" => …` arm between its
+        // opening and the arm that turns an unknown tool away.
+        let source = include_str!("edits.rs");
+        let from = source.find("let new_id = match op.tool.as_str() {").unwrap();
+        let to = from + source[from..].find("other => {").unwrap();
+        let mut arms: Vec<&str> = source[from..to].lines().filter_map(|l| l.trim().strip_prefix('"')?.split_once("\" =>").map(|(name, _)| name)).collect();
+        arms.sort_unstable();
+        assert_eq!(arms, EDIT_TOOLS, "EDIT_TOOLS and the dispatch list different tools");
     }
 
     #[test]
