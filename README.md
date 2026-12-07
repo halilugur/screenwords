@@ -68,7 +68,10 @@ What you get from one `cargo build`:
 - **On-device TTS** — English and Turkish voices via ONNX models staged at
   first run; nothing leaves the machine.
 - **A deterministic MP4 pipeline** — frames are *drawn* at `t = i / fps` over
-  CDP (not captured from playback), then muxed with the narration via ffmpeg.
+  CDP (not captured from playback) and encoded by Chrome itself (H.264, else
+  VP9); the sound is levelled here (EBU R 128 loudness, true-peak limiter),
+  encoded (AAC, else Opus), measured again after encoding, and the binary
+  writes the MP4. No Node, no ffmpeg: the binary and Chrome.
 
 ## Quickstart
 
@@ -193,8 +196,10 @@ fails if the editor and player ever drift apart.
 ## Requirements
 
 - Rust (stable), any desktop OS Chrome runs on
-- [Chrome](https://www.google.com/chrome/) and [ffmpeg](https://ffmpeg.org/) on
-  `PATH` for MP4 export (`CHROME_PATH` to override)
+- [Chrome](https://www.google.com/chrome/) for MP4 export, previews, page
+  screenshots and reading MP3/M4A/video files (`CHROME_PATH` to override,
+  `CHROME_FLAGS` for extra flags such as `--no-sandbox` in a container).
+  Nothing else: no Node, no ffmpeg
 - TTS models (~1 GB English/Turkish) are staged into `tts-models/` on first
   synthesis — nothing is committed
 

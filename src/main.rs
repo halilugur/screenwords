@@ -42,14 +42,13 @@ Usage:
       Render the project to a self-contained animated HTML file (kinetic
       words on word timings, title cards, counters, punch-ins, chapters).
   screenwords render <project | player.html> --out FILE.mp4 [--fps N]
-                 [--max-frames N] [--mode auto|fast|screenshot]
-                 [--encoder auto|hw|x264] [--quality 90]
-                 [--loudness LUFS [--true-peak -1]]
+                 [--max-frames N] [--loudness LUFS [--true-peak -1]]
       Render the film to MP4: headless Chrome draws every frame at i/fps
-      (the same frames on every run) and ffmpeg muxes them with the sound.
-      A project renders at its own fps and loudness setting unless told
-      otherwise. The last line printed is `report {…}`: what the file was
-      measured to hold. Needs Chrome and ffmpeg (CHROME_PATH, FFMPEG_PATH;
+      (the same frames on every run) and encodes picture (H.264, else VP9)
+      and sound (AAC, else Opus); the file is written here. A project
+      renders at its own fps and loudness setting unless told otherwise.
+      The last line printed is `report {…}`: what the file holds, the
+      sound measured after encoding. Needs only Chrome (CHROME_PATH;
       CHROME_FLAGS adds flags, e.g. --no-sandbox in a container).
   screenwords transcript <project> [--start S] [--end S] [--segment ID]
       get_transcript over the document.
@@ -686,31 +685,14 @@ fn cmd_render(args: &[String]) -> Result<ExitCode, String> {
         }
         return Ok(ExitCode::SUCCESS);
     }
-    use screenwords::mp4::{Encoder, Mode, Options, Progress};
+    use screenwords::mp4::{Options, Progress};
     let out = Path::new(out.expect("an mp4 path"));
     let settings = doc.as_ref().map(|d| (d.project().settings().fps(), d.project().settings().export_loudness()));
     let loudness = match number("--loudness")? {
         Some(lufs) => Some((lufs, number("--true-peak")?.unwrap_or(-1.0))),
         None => settings.and_then(|s| s.1),
     };
-    let options = Options {
-        fps: number("--fps")?.or(settings.map(|s| s.0)).unwrap_or(30.0),
-        max_frames: number("--max-frames")?.unwrap_or(0.0).max(0.0) as u64,
-        quality: number("--quality")?.unwrap_or(90.0) as u32,
-        mode: match flag("--mode")?.map(String::as_str) {
-            None | Some("auto") => Mode::Auto,
-            Some("fast") => Mode::Fast,
-            Some("screenshot") => Mode::Screenshot,
-            Some(other) => return Err(format!("--mode is auto, fast or screenshot, not {other}")),
-        },
-        encoder: match flag("--encoder")?.map(String::as_str) {
-            None | Some("auto") => Encoder::Auto,
-            Some("hw") => Encoder::Hardware,
-            Some("x264") => Encoder::X264,
-            Some(other) => return Err(format!("--encoder is auto, hw or x264, not {other}")),
-        },
-        loudness,
-    };
+    let options = Options { fps: number("--fps")?.or(settings.map(|s| s.0)).unwrap_or(30.0), max_frames: number("--max-frames")?.unwrap_or(0.0).max(0.0) as u64, loudness };
     // A project's page is written beside the film and removed again.
     let (page, written) = match &doc {
         None => (PathBuf::from(target), false),

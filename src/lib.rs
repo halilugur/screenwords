@@ -16,6 +16,11 @@
 //!   proxy that bridges any MCP-speaking agent to a running editor.
 //! - [`server`] / [`ui`] / [`render`] — the editor itself: the MCP server,
 //!   the web UI, and the animated HTML renderer.
+//! - [`chrome`] / [`mp4`] / [`media`] / [`mux`] / [`loudness`] — the film
+//!   itself: headless Chrome driven over its DevTools protocol draws and
+//!   encodes every frame, the sound is levelled and measured here, and the
+//!   MP4 is written here. Chrome is the only other program a render needs.
+//! - [`devtools`] — the repository's own upkeep (`screenwords dev …`).
 //! - `json`, `regex`, `http(d)`, `inflate`, `zip` — the in-crate foundations
 //!   (JSON, a regex subset, HTTP/1.1 both ways, DEFLATE, ZIP).
 
@@ -30,9 +35,12 @@ pub mod httpd;
 pub mod inflate;
 pub mod json;
 pub mod look;
+pub mod loudness;
 pub mod mcp;
+pub mod media;
 pub mod mcp_proxy;
 pub mod mp4;
+pub mod mux;
 pub mod preview;
 pub mod project;
 pub mod rational;

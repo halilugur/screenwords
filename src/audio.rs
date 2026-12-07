@@ -31,30 +31,16 @@ pub struct Sound {
     pub bytes: Vec<u8>,
 }
 
-/// A copy of a film's sound for listening in the editor: AAC in an M4A
-/// (a tenth of the WAV, so a long film's track loads and seeks quickly),
-/// or the sound itself when ffmpeg is missing or fails. Renders keep the
-/// exact WAV.
+/// A copy of a film's sound for listening in the editor: an M4A (a tenth of
+/// the WAV, so a long film's track loads and seeks quickly), or the sound
+/// itself when Chrome is missing or fails. Renders keep the exact WAV.
 pub fn listening_copy(sound: Sound) -> Sound {
     if sound.mime != "audio/wav" {
         return sound;
     }
-    let (wav, m4a) = (crate::server::temp_path("listen", "wav"), crate::server::temp_path("listen", "m4a"));
-    let made = std::fs::write(&wav, &sound.bytes).is_ok()
-        && std::process::Command::new("ffmpeg")
-            .args(["-v", "error", "-y", "-i"])
-            .arg(&wav)
-            .args(["-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart"])
-            .arg(&m4a)
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false);
-    let bytes = if made { std::fs::read(&m4a).ok() } else { None };
-    let _ = std::fs::remove_file(&wav);
-    let _ = std::fs::remove_file(&m4a);
-    match bytes {
-        Some(bytes) => Sound { mime: "audio/mp4".into(), bytes },
-        None => sound,
+    match crate::media::to_m4a(&sound.bytes) {
+        Ok(bytes) => Sound { mime: "audio/mp4".into(), bytes },
+        Err(_) => sound,
     }
 }
 
@@ -575,6 +561,54 @@ pub fn decode_wav_channels(bytes: &[u8]) -> Option<(Vec<Vec<f32>>, u32)> {
     None
 }
 
+/// An AIFF or AIFF-C file of plain PCM (16 or 24 bits, either byte order)
+/// as a 16-bit WAV at its own rate. None for anything else.
+pub fn aiff_as_wav(bytes: &[u8]) -> Option<Vec<u8>> {
+    if bytes.len() < 12 || &bytes[0..4] != b"FORM" || !matches!(&bytes[8..12], b"AIFF" | b"AIFC") {
+        return None;
+    }
+    let be32 = |i: usize| u32::from_be_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]) as usize;
+    let (mut channels, mut bits, mut rate, mut little) = (0usize, 0usize, 0u32, false);
+    let mut at = 12;
+    while at + 8 <= bytes.len() {
+        let size = be32(at + 4);
+        let body = at + 8;
+        let end = (body + size).min(bytes.len());
+        match &bytes[at..at + 4] {
+            b"COMM" if end >= body + 18 => {
+                channels = u16::from_be_bytes([bytes[body], bytes[body + 1]]) as usize;
+                bits = u16::from_be_bytes([bytes[body + 6], bytes[body + 7]]) as usize;
+                // The rate is an 80-bit float: sign and exponent, then the 64-bit mantissa.
+                let exponent = (u16::from_be_bytes([bytes[body + 8], bytes[body + 9]]) & 0x7fff) as i32 - 16383;
+                let mantissa = u64::from_be_bytes(bytes[body + 10..body + 18].try_into().ok()?);
+                rate = (mantissa as f64 * 2f64.powi(exponent - 63)).round() as u32;
+                if end >= body + 22 {
+                    match &bytes[body + 18..body + 22] {
+                        b"NONE" | b"twos" => {}
+                        b"sowt" => little = true,
+                        _ => return None,
+                    }
+                }
+            }
+            b"SSND" if channels > 0 && rate > 0 && matches!(bits, 16 | 24) && end >= body + 8 => {
+                let width = bits / 8;
+                let data = &bytes[body + 8 + be32(body)..end];
+                let sample = |frame: &[u8], c: usize| -> f32 {
+                    let b = &frame[c * width..(c + 1) * width];
+                    // the two most significant bytes, whichever end they are at
+                    let top = if little { [b[width - 1], b[width - 2]] } else { [b[0], b[1]] };
+                    i16::from_be_bytes(top) as f32 / 32768.0
+                };
+                let out: Vec<Vec<f32>> = (0..channels.min(2)).map(|c| data.chunks_exact(width * channels).map(|frame| sample(frame, c)).collect()).collect();
+                return Some(crate::tts::wav::wav_bytes_of(&out.iter().map(Vec::as_slice).collect::<Vec<_>>(), rate));
+            }
+            _ => {}
+        }
+        at = body + size + (size & 1);
+    }
+    None
+}
+
 /// `samples` at `from` Hz as [`RATE`], by linear interpolation.
 fn to_mix_rate(samples: Vec<f32>, from: u32) -> Vec<f32> {
     if from == RATE || samples.is_empty() {
@@ -1078,5 +1112,33 @@ mod tests {
         let (quiet, _) = decode_wav(&film_sound(doc.project(), None, 5.0).sound.unwrap().bytes).unwrap();
         assert!(rms(&quiet[(3.3 * RATE as f32) as usize..(3.9 * RATE as f32) as usize]) < 1e-4);
         assert!(rms(&quiet[4 * RATE as usize..(4.1 * RATE as f32) as usize]) > 0.02);
+    }
+
+    #[test]
+    fn an_aiff_file_is_read_without_a_converter() {
+        // 44.1 kHz stereo, big-endian 16-bit, as macOS `say` and GarageBand write.
+        let frames: Vec<[i16; 2]> = (0..100).map(|i| [i * 300, -i * 200]).collect();
+        let mut ssnd = vec![0u8; 8];
+        for f in &frames {
+            ssnd.extend(f[0].to_be_bytes());
+            ssnd.extend(f[1].to_be_bytes());
+        }
+        let mut comm = vec![0, 2];
+        comm.extend(100u32.to_be_bytes());
+        comm.extend([0, 16]);
+        comm.extend([0x40, 0x0E, 0xAC, 0x44, 0, 0, 0, 0, 0, 0]);
+        let mut body = b"AIFF".to_vec();
+        for (kind, chunk) in [(b"COMM", &comm), (b"SSND", &ssnd)] {
+            body.extend(kind);
+            body.extend((chunk.len() as u32).to_be_bytes());
+            body.extend(chunk);
+        }
+        let mut file = b"FORM".to_vec();
+        file.extend((body.len() as u32).to_be_bytes());
+        file.extend(body);
+        let (channels, rate) = decode_wav_channels(&aiff_as_wav(&file).unwrap()).unwrap();
+        assert_eq!((rate, channels.len(), channels[0].len()), (44_100, 2, 100));
+        assert!((channels[0][10] - 3000.0 / 32768.0).abs() < 1e-4 && (channels[1][10] + 2000.0 / 32768.0).abs() < 1e-4);
+        assert!(aiff_as_wav(b"RIFF....WAVE").is_none());
     }
 }

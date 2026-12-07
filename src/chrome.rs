@@ -241,6 +241,8 @@ impl Chrome {
     pub fn open() -> Result<Chrome, String> {
         let path = chrome_path();
         let profile = temp_dir("sw-chrome-")?;
+        let blank = profile.join("blank.html");
+        std::fs::write(&blank, "<!doctype html><title>screenwords</title>").map_err(|e| format!("cannot write {}: {e}", blank.display()))?;
         let mut child = Command::new(&path)
             .args([
                 "--headless=new",
@@ -261,10 +263,15 @@ impl Chrome {
                 "--disable-threaded-animation",
                 "--run-all-compositor-stages-before-draw",
                 "--disable-checker-imaging",
+                // pages here are this program's own: a film's page may read
+                // the footage beside it, and a video's frames may be read back
+                "--allow-file-access-from-files",
             ])
             .args(std::env::var("CHROME_FLAGS").unwrap_or_default().split_whitespace())
             .arg(format!("--user-data-dir={}", profile.display()))
-            .arg("about:blank")
+            // An empty page of this machine's own, not about:blank: Chrome
+            // gives its encoders and decoders only to a page it can trust.
+            .arg(file_url(&blank))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

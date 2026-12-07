@@ -212,14 +212,14 @@ const TOOLS: &[ToolSpec] = &[
     ToolSpec { name: "synthesize_speech", description: "On-device TTS (ONNX): speak the transcript (or text?) in lang, voice?, seed?, rate? (0.6 slow to 1.5 brisk; 1, the default, is calm narration for every voice — the text is spoken sentence by sentence with a breath after each, and captions are re-timed onto the voice; the result reports sentences, wordsPerMinute while speaking and pauseSeconds in total); writes a WAV asset into the bundle, places it on the Voice track and fits the project duration. English uses Phonon; Turkish uses Antalia-2 Mini (a male voice) when tts-models/antalia is staged, and Ahenk Cep (a female voice) when voice names one of its speaking styles (neutral, angry, calm, cheerful, empathetic, sad, surprised) or Antalia is not staged; a Supertonic voice overrides both; Supertonic 3 covers 31 languages with voices M1-M5 / F1-F5 (voices? {speakerId: voice} speaks a transcript authored with turns in one voice per speaker, levelled to one loudness; bed? calm | wonder | drive adds that music under the speech, as apply_edits add_music does): en ko ja ar bg cs da de el es et fi fr hi hr hu id it lt lv nl pl pt ro ru sk sl sv tr uk vi (anything else falls back to <na>)." },
     ToolSpec { name: "find_background", description: "Place a real photo behind the story as a full-frame, moving background. Providers: unsplash (Unsplash License, commercial use, no attribution required) or pexels; a query is searched with UNSPLASH_ACCESS_KEY / PEXELS_API_KEY in the environment. Or pass url (an image URL) or file (a local image path). The image is embedded as a data URI and animated: motion kenburns | zoomin | zoomout | panleft | panright | drift | parallax | ripple | pulse, atmosphere sheen | rain | snow | dust | embers | bokeh | rays | fog | none, grade dark | warm | cool | violet | green | light | none. Motion and atmosphere are inferred from the query when omitted." },
     ToolSpec { name: "export_html", description: "Write the self-contained HTML5 player next to the project (<name>.html): plays anywhere, narration embedded. Returns path, bytes, durationSeconds." },
-    ToolSpec { name: "render_video", description: "Render the project to MP4 next to it (<name>.mp4): every frame drawn deterministically at the project fps by headless Chrome, encoded by ffmpeg with the narration. Runs in the background: returns a task at once ({taskId, status: working, pollIntervalMs}); get_task {taskId, waitSeconds?} reports progress (frames done / total) and, when completed, the result: path, bytes, durationSeconds and what the file was measured to hold — width, height, fps, frames and sound {integratedLUFS, truePeakDBTP, gainDB, silences [{start, end}] of 0.8 s or more}. The sound is brought to the project's loudness (set_project_settings {loudnessTargetLUFS}, default -14) under its true-peak ceiling. One render at a time; wait: true blocks until it is done instead." },
+    ToolSpec { name: "render_video", description: "Render the project to MP4 next to it (<name>.mp4): every frame drawn deterministically at the project fps and encoded by headless Chrome (H.264, else VP9), with the film's sound (AAC, else Opus). Runs in the background: returns a task at once ({taskId, status: working, pollIntervalMs}); get_task {taskId, waitSeconds?} reports progress (frames done / total) and, when completed, the result: path, bytes, durationSeconds and what the file was measured to hold — width, height, fps, frames and sound {integratedLUFS, truePeakDBTP, gainDB, silences [{start, end}] of 0.8 s or more}. The sound is brought to the project's loudness (set_project_settings {loudnessTargetLUFS}, default -14) under its true-peak ceiling. One render at a time; wait: true blocks until it is done instead." },
     ToolSpec { name: "start_from_template", description: "Start an episode of a recurring format on a fresh project in one undo step: template (explainer-short | news-short | deep-dive) and sections [{beat, text, title?}] in the template's beat order (title names the beat's chapter) (hook … cta; mechanism / chapter may repeat), language?. Sets the frame, writes the narration section by section, a chapter per beat, captions and music for the template's energy, and returns the storyboard: each beat's firstWord..lastWord, times, rule, visual (concept | real | type | brand) and the cut into it. Without template: the templates and their beats." },
     ToolSpec { name: "open_project", description: "Switch the editor (and every tool) to another project bundle: path (a folder with project.json; a bare name is looked up next to the open project), create: true makes a blank one there (format 9:16 default, or 16:9). Without path: the projects next to the open one, the open one marked. The editor page follows on its own." },
     ToolSpec { name: "get_task", description: "A background task (render_video starts one): {taskId, waitSeconds? (≤ 60, wait for it to finish first)} returns status working | completed | failed, progress {done, total, percent}, elapsedSeconds, and result or error once done. Without taskId: every recent task." },
     ToolSpec { name: "preview_frames", description: "LOOK at the film before rendering it: draws moments exactly as render_video would and returns sheet (one PNG with every moment side by side, each under its time — open it), frames [{time, path, detail, components [{id, componentId, box}]}], problems (a component runs off the frame or sits against its edge — unless its params say bleed: true — painted nothing, or threw; read from the pixels each component really painted; in an HTML scene, a piece spilling out of its card or pressed against the card's border) overlaps (two placed components covering each other) and sparse (frames that are mostly bare backdrop: detail, the share of the drawn frame with anything on it — on a 9:16 Short, of the part the phone shows clear of YouTube's controls — below 22 % — add a picture made for the topic or a bigger visual). times? [seconds]; without it, one moment inside every distinct stretch of the film. A few seconds per call: check after every round of edits, fix, look again. elements: true adds, for every HTML scene, the box of each piece it shows in the scene's own 1080-wide pixels (the units its CSS is written in): check an alignment or a gap by comparing numbers instead of reading the picture. name keeps this look's sheet apart from the next one." },
     ToolSpec { name: "import_image", description: "Bring a picture into the project: page (an http(s) URL — a screenshot of the real page, width? x height? CSS px at scale? 2, full? for the whole page), url (an image URL) or file (a local image). Saved under media/ in the project; returns src (e.g. media/home.png) for imageOverlay {src} or, in a code overlay, sw.image(ctx, params.image, x, y, w, h, {radius, fit, focus, zoom})." },
-    ToolSpec { name: "import_audio", description: "Bring a recorded or generated sound into the film: file (any format ffmpeg reads; it is converted to 48 kHz WAV, music keeping its stereo, and kept as a file under the project's media/, so project.json stays small), role voice | music | sfx (default voice), start? seconds, gainDB?, name?. A voice becomes the transcript's audio and, unless align is false, its words are timed to it (align_transcript); the film is lengthened to fit. Music takes the place of the music there (replace: false keeps both), runs to the end of the film and fades out (fadeIn 0.3 s, fadeOut 1.8 s unless given), and its beat is measured from the recording so snap_cuts_to_beats and set_scenes can cut on it: bpm (the tempo it was made at, when known) narrows the search, bpm with firstBeat is taken as told. Returns assetId, eventId, durationSeconds, the alignment (voice) or bpm, firstBeat, beatClarity and fullUntilSeconds (music: where it ends or fades for good — it should outlast the voice). A new voice takes the place of the narration already in the film, whose embedded audio leaves the project (replace: false keeps both)." },
-    ToolSpec { name: "import_video", description: "Bring footage into the film (an AI-generated clip, B-roll): file (any format ffmpeg reads), fps? (default 24), width? (default 1080), start? / duration? seconds (at most 20 s are kept). The clip is written as still frames under media/<name>/ and played frame by frame by the videoClip component (deterministic in renders, embedded on export). Returns frames (the src list), fps, durationSeconds, width, height, and the add_component call to place it." },
+    ToolSpec { name: "import_audio", description: "Bring a recorded or generated sound into the film: file (WAV, AIFF, or any format Chrome plays: MP3, M4A, OGG, FLAC; it is converted to 48 kHz WAV, music keeping its stereo, and kept as a file under the project's media/, so project.json stays small), role voice | music | sfx (default voice), start? seconds, gainDB?, name?. A voice becomes the transcript's audio and, unless align is false, its words are timed to it (align_transcript); the film is lengthened to fit. Music takes the place of the music there (replace: false keeps both), runs to the end of the film and fades out (fadeIn 0.3 s, fadeOut 1.8 s unless given), and its beat is measured from the recording so snap_cuts_to_beats and set_scenes can cut on it: bpm (the tempo it was made at, when known) narrows the search, bpm with firstBeat is taken as told. Returns assetId, eventId, durationSeconds, the alignment (voice) or bpm, firstBeat, beatClarity and fullUntilSeconds (music: where it ends or fades for good — it should outlast the voice). A new voice takes the place of the narration already in the film, whose embedded audio leaves the project (replace: false keeps both)." },
+    ToolSpec { name: "import_video", description: "Bring footage into the film (an AI-generated clip, B-roll): file (a format Chrome plays: MP4 or WebM with H.264, VP9 or AV1), fps? (default 24), width? (default 1080), start? / duration? seconds (at most 20 s are kept). The clip is written as still frames under media/<name>/ and played frame by frame by the videoClip component (deterministic in renders, embedded on export). Returns frames (the src list), fps, durationSeconds, width, height, and the add_component call to place it." },
     ToolSpec { name: "align_transcript", description: "Time the transcript's words to their audio: Whisper (the local `whisper` command, model? default base, language? default the transcript's) hears the voice, and its words — misspelled, split or merged as they may be — are aligned letter by letter onto the words you wrote, so captions and word anchors land on the voice. Or pass words [{text, start, end}] from another recognizer, or heard: the file check-voice --heard-out wrote when it heard this recording (import_audio takes heard too), so one recording is recognized once. sayAs {written: reading} gives words the voice was told to say otherwise (ChatGPT read as Çet Ci Pi Ti), so they match as said. Returns coverage (share of letters paired), interpolatedWords and differences [{wordId, at, written, said?, heard, agreement, distance}]: every word heard otherwise than written — the voice misread it or the recognizer misheard it (numbers said as words come back as digits); listen to those, and re-record the lines that are really wrong." },
     ToolSpec { name: "undo", description: "One undo step; expectLabel? refuses unless the step has this label." },
     ToolSpec { name: "redo", description: "One redo step." },
@@ -1725,32 +1725,23 @@ pub fn audio_samples(path: &std::path::Path) -> Result<(Vec<f32>, u32), String> 
     crate::audio::decode_wav(&audio_file_as_wav(path, false)?).ok_or_else(|| format!("{} did not convert to 16-bit PCM WAV", path.display()))
 }
 
-/// Any audio file as 16-bit PCM WAV bytes at 48 kHz (converted by ffmpeg
+/// Any audio file as 16-bit PCM WAV bytes at 48 kHz (decoded by Chrome
 /// unless it already is 16-bit PCM WAV): a voice or an effect as one
 /// channel, music with its left and right kept.
 fn audio_file_as_wav(path: &std::path::Path, stereo: bool) -> Result<Vec<u8>, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    // AIFF is the one common format Chrome does not play: read here.
+    let bytes = crate::audio::aiff_as_wav(&bytes).unwrap_or(bytes);
     if crate::audio::decode_wav(&bytes).is_some() {
         return Ok(bytes);
     }
-    let out = temp_path("import", "wav");
-    let run = std::process::Command::new("ffmpeg")
-        .args(["-v", "error", "-y", "-i"])
-        .arg(path)
-        .args(["-ac", if stereo { "2" } else { "1" }, "-ar", "48000", "-c:a", "pcm_s16le"])
-        .arg(&out)
-        .output();
-    let output = match run {
-        Ok(o) => o,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err("ffmpeg is needed to read this audio format (brew install ffmpeg)".into()),
-        Err(e) => return Err(format!("ffmpeg: {e}")),
+    let pcm = crate::media::decode_audio(&bytes).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let wav = if stereo || pcm.channels.len() == 1 {
+        crate::tts::wav::wav_bytes_of(&pcm.channels.iter().map(Vec::as_slice).collect::<Vec<_>>(), pcm.rate)
+    } else {
+        let mono: Vec<f32> = (0..pcm.frames()).map(|i| pcm.channels.iter().map(|c| c[i]).sum::<f32>() / pcm.channels.len() as f32).collect();
+        crate::tts::wav::wav_bytes(&mono, pcm.rate)
     };
-    let wav = std::fs::read(&out);
-    let _ = std::fs::remove_file(&out);
-    if !output.status.success() {
-        return Err(format!("ffmpeg could not read {}: {}", path.display(), String::from_utf8_lossy(&output.stderr).trim()));
-    }
-    let wav = wav.map_err(|e| format!("ffmpeg wrote nothing: {e}"))?;
     // Music that turns out to be one sound on both sides is kept once.
     Ok(match crate::audio::decode_wav_channels(&wav) {
         Some((channels, rate)) if stereo && channels.len() == 1 => crate::tts::wav::wav_bytes(&channels[0], rate),
@@ -1972,25 +1963,17 @@ fn import_video(base: &std::path::Path, args: &Value) -> Result<Value, EditError
     }
     let dir = media.join(&folder);
     std::fs::create_dir_all(&dir).map_err(|e| bad("file", format!("cannot create {}: {e}", dir.display())))?;
-    let filter = format!("fps={fps},scale='min({width},iw)':-2");
-    let run = std::process::Command::new("ffmpeg")
-        .args(["-v", "error", "-y", "-ss", &format!("{start}"), "-t", &format!("{duration}"), "-i"])
-        .arg(path)
-        .args(["-vf", &filter, "-q:v", "3"])
-        .arg(dir.join("f%05d.jpg"))
-        .output();
-    let output = match run {
-        Ok(o) => o,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(bad("file", "ffmpeg is needed to read video (brew install ffmpeg)")),
-        Err(e) => return Err(bad("file", format!("ffmpeg: {e}"))),
-    };
+    if let Err(e) = crate::media::video_stills(path, start, duration, fps, width, &dir) {
+        let _ = std::fs::remove_dir_all(&dir);
+        return Err(bad("file", format!("cannot read {file}: {e}")));
+    }
     let mut names: Vec<String> = std::fs::read_dir(&dir)
         .map(|it| it.filter_map(|e| e.ok()).filter_map(|e| e.file_name().to_str().map(str::to_string)).filter(|f| f.ends_with(".jpg")).collect())
         .unwrap_or_default();
     names.sort();
     if names.is_empty() {
         let _ = std::fs::remove_dir_all(&dir);
-        return Err(bad("file", format!("ffmpeg wrote no frames: {}", String::from_utf8_lossy(&output.stderr).trim())));
+        return Err(bad("file", format!("{file} has no picture between {start} s and {} s", start + duration)));
     }
     let (w, h) = jpeg_size(&dir.join(&names[0])).unwrap_or((width, 0));
     let frames: Vec<Value> = names.iter().map(|f| Value::str(&format!("media/{folder}/{f}"))).collect();
@@ -2612,18 +2595,19 @@ mod tests {
 
     #[test]
     fn import_video_writes_frames_videoclip_can_play() {
-        // A real 2 s H.264 clip (ffmpeg's test source) becomes 24 fps stills
-        // under media/, named in order, sized, and listed for videoClip.
-        if std::process::Command::new("ffmpeg").arg("-version").output().is_err() {
-            eprintln!("skipped: needs ffmpeg");
+        // A real 2 s clip — the start of the sample film, rendered here —
+        // becomes 24 fps stills under media/, named in order, sized, and
+        // listed for videoClip. Needs Chrome, like every render.
+        if !crate::chrome::chrome_path().exists() {
+            eprintln!("skipped: needs Chrome");
             return;
         }
         let (server, dir) = authored("Kısa bir klip.");
         let clip = dir.join("klip.mp4");
-        let ok = std::process::Command::new("ffmpeg")
-            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=30:duration=2", "-c:v", "libx264", "-pix_fmt", "yuv420p"])
-            .arg(&clip).status().map(|s| s.success()).unwrap_or(false);
-        assert!(ok, "ffmpeg could not make the test clip");
+        let film = Project::parse(include_str!("../examples/hello/project.json")).unwrap();
+        let page = dir.join("klip.html");
+        std::fs::write(&page, crate::render::render_html(&film)).unwrap();
+        crate::mp4::render(&page, &clip, &crate::mp4::Options { max_frames: 60, ..Default::default() }, &|_| {}).unwrap();
         let mut doc = server.document.lock().unwrap();
         let mut a = Value::obj();
         a.set("file", Value::str(clip.to_str().unwrap()));
@@ -2633,7 +2617,7 @@ mod tests {
         assert!((47..=49).contains(&frames.len()), "2 s at 24 fps: {}", frames.len());
         assert_eq!(frames[0].as_str(), Some("media/klip/f00001.jpg"));
         assert_eq!(r.get("width").and_then(Value::as_i64), Some(320));
-        assert_eq!(r.get("height").and_then(Value::as_i64), Some(180));
+        assert_eq!(r.get("height").and_then(Value::as_i64), Some(568), "1080 x 1920 at 320 wide, the height even");
         assert!(dir.join("media/klip/f00048.jpg").exists() || dir.join("media/klip/f00047.jpg").exists());
         // A second import of the same name gets its own folder.
         let r2 = call_tool(&server, &mut doc, "import_video", &a).unwrap();
@@ -2644,11 +2628,11 @@ mod tests {
     #[test]
     fn import_audio_reads_real_speech_and_whisper_times_it() {
         // End to end on real speech: macOS `say` speaks a Turkish sentence
-        // into AIFF, ffmpeg converts it, Whisper hears it, the words we wrote
+        // into AIFF, it is read here, Whisper hears it, the words we wrote
         // get its times. Skipped where those tools are missing.
         let have = |cmd: &str, arg: &str| std::process::Command::new(cmd).arg(arg).output().map(|o| o.status.success() || !o.stdout.is_empty() || !o.stderr.is_empty()).unwrap_or(false);
-        if !have("say", "-v?") || !have("ffmpeg", "-version") || !have("whisper", "--help") {
-            eprintln!("skipped: needs say, ffmpeg and whisper");
+        if !have("say", "-v?") || !have("whisper", "--help") {
+            eprintln!("skipped: needs say and whisper");
             return;
         }
         let text = "Önce yazdığın metni küçük parçalara bölüyor. Sonra sıradaki parçayı tahmin ediyor.";

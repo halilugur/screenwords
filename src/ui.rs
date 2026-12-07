@@ -396,8 +396,8 @@ fn route(ui: &Ui, request: &Request) -> Response {
             }
         }
         ("POST", "/api/render-mp4") => {
-            // A real render: headless Chrome draws every frame at i/fps, ffmpeg
-            // encodes, and the narration embedded in the page is muxed in.
+            // A real render: headless Chrome draws and encodes every frame at
+            // i/fps, and the film's sound goes in with it.
             let Some(base) = ui.base() else {
                 return Response::json(
                     400,
@@ -906,8 +906,8 @@ fn frame_size(args: &Value) -> Result<(f64, f64), String> {
     Ok((w, h))
 }
 
-/// One render at a time: Chrome + ffmpeg are heavy and the second caller
-/// would only fight the first for the debugging port.
+/// One render at a time: a rendering Chrome is heavy, and two would only
+/// slow each other down.
 static MP4_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The deliverable player: the self-contained page `screenwords render`
@@ -968,7 +968,7 @@ pub fn render_video(project: &crate::project::Project, base: &std::path::Path, p
         );
         // What the file holds, measured after it was written: no second
         // look with ffprobe is needed to trust it.
-        for key in ["width", "height", "fps", "frames", "sound"] {
+        for key in ["width", "height", "fps", "frames", "video", "sound"] {
             if let Some(v) = report.get(key).filter(|v| !v.is_null()) {
                 r.set(key, v.clone());
             }
@@ -1688,8 +1688,8 @@ mod tests {
         assert!(saved.contains("data:audio/wav;base64,"), "narration was not embedded");
         assert!(!saved.contains("\"path\""), "the audio asset still points at a file");
 
-        // The editor's player hears the narration: an AAC listening copy, or
-        // the WAV itself where ffmpeg is missing.
+        // The editor's player hears the narration: an M4A listening copy, or
+        // the WAV itself where Chrome is missing.
         let audio = handle(&ui, &request("GET", "/api/audio", ""));
         assert_eq!(audio.status, 200);
         let (wav, m4a) = (&audio.body[0..4] == b"RIFF", &audio.body[4..8] == b"ftyp");
