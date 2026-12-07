@@ -2598,8 +2598,7 @@ mod tests {
         // A real 2 s clip — the start of the sample film, rendered here —
         // becomes 24 fps stills under media/, named in order, sized, and
         // listed for videoClip. Needs Chrome, like every render.
-        if !crate::chrome::chrome_path().exists() {
-            eprintln!("skipped: needs Chrome");
+        if !crate::chrome::chrome_for_tests() {
             return;
         }
         let (server, dir) = authored("Kısa bir klip.");

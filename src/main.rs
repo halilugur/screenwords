@@ -83,10 +83,11 @@ Usage:
       takes the change). --create makes a blank bundle when there is none. A string value that reads @file:PATH in the arguments is replaced by
       that file's text (relative to the arguments file, else to the current
       folder), so a scene's HTML and CSS can live in files of their own.
-  screenwords dev test-draw | param-docs [--check] | fonts
+  screenwords dev test-draw | param-docs [--check] | fonts | golden [--update]
       The repository's own upkeep, from a checkout: the component library's
       checks, the param and toolkit documents read off the renderers, the
-      embedded fonts. Runs in headless Chrome.
+      embedded fonts, and golden: what every component and the sample film
+      draw, against the record in tests/golden. Runs in headless Chrome.
   screenwords --help | --version
 ";
 
@@ -721,6 +722,15 @@ fn cmd_dev(args: &[String]) -> Result<ExitCode, String> {
     let Some(name) = args.first() else {
         return Err(format!("dev needs a script: {}", screenwords::devtools::names().join(", ")));
     };
+    if name == "golden" {
+        let update = args.iter().any(|a| a == "--update");
+        let changes = screenwords::devtools::golden(update)?;
+        for line in &changes {
+            eprintln!("{line}");
+        }
+        println!("{}", if update { "recorded tests/golden".to_string() } else if changes.is_empty() { "golden: everything draws as recorded".to_string() } else { format!("golden: {} change(s); if they are meant, run `screenwords dev golden --update`", changes.len()) });
+        return Ok(if changes.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE });
+    }
     let run = screenwords::devtools::run(name, &args[1..])?;
     if !run.out.is_empty() {
         println!("{}", run.out);

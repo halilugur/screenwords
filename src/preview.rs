@@ -587,7 +587,7 @@ const SHEET_JS: &str = include_str!("assets/stage/sheet.js");
 /// the same component's box [`SETTLE_S`] later, when it is still on screen
 /// then: entrances overshoot (springs, pops, particles flying in), so
 /// leaving the frame is judged on the settled box.
-fn measure_frames(html: &Path, out_dir: &Path, name: &str, scale: f64, times: &[f64], with_elements: bool) -> Result<Value, String> {
+pub(crate) fn measure_frames(html: &Path, out_dir: &Path, name: &str, scale: f64, times: &[f64], with_elements: bool) -> Result<Value, String> {
     std::fs::create_dir_all(out_dir).map_err(|e| format!("cannot create {}: {e}", out_dir.display()))?;
     let mut stage = crate::chrome::Stage::open(html)?;
     stage.chrome.evaluate(&format!("window.__measure = {MEASURE_JS}; window.__detail = {DETAIL_JS}; window.__look = {LOOK_JS}; window.__shots = []; true"))?;
@@ -650,6 +650,17 @@ fn measure_frames(html: &Path, out_dir: &Path, name: &str, scale: f64, times: &[
     report.set("sheet", Value::str(&sheet.to_string_lossy()));
     report.set("frames", Value::Array(frames));
     Ok(report)
+}
+
+/// The painted box of every component on screen at each of `times`, on the
+/// player page at `html`: one list of [`measure_frames`]' component rows per
+/// time, without the pictures. Fast enough for hundreds of moments.
+pub(crate) fn measure_boxes(html: &Path, times: &[f64]) -> Result<Vec<Value>, String> {
+    let mut stage = crate::chrome::Stage::open(html)?;
+    let list = times.iter().map(|t| format!("{t:.3}")).collect::<Vec<_>>().join(",");
+    let rows = stage.chrome.evaluate(&format!("window.__measure = {MEASURE_JS}; JSON.stringify([{list}].map(at => {{ t = at; safeDraw(); return __measure(at, false); }}))"))?;
+    let rows = rows.as_str().and_then(|text| Value::parse(text).ok()).ok_or("the page measured nothing")?;
+    Ok(rows.as_array().map(|r| r.to_vec()).unwrap_or_default())
 }
 
 /// A picture of a web page, for a video that shows the real thing: headless

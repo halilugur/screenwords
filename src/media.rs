@@ -224,7 +224,7 @@ mod tests {
     fn a_sound_survives_chromes_encoder_and_decoder() {
         // Encoded to M4A and decoded again by Chrome: the same length, lined
         // up to the sample, and the same sound within what a codec changes.
-        if !crate::chrome::chrome_path().exists() {
+        if !crate::chrome::chrome_for_tests() {
             return;
         }
         let tone: Vec<f32> = (0..RATE as usize * 2).map(|i| 0.4 * (i as f32 * 0.03).sin() * (i as f32 * 0.0007).sin()).collect();

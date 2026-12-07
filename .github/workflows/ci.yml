@@ -12,6 +12,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
+    env:
+      # The films are drawn and encoded by headless Chrome, which both
+      # runners have: a test that cannot find it fails instead of skipping.
+      SW_REQUIRE_CHROME: "1"
+      # Chrome's sandbox needs privileges a Linux runner does not give.
+      CHROME_FLAGS: ${{ matrix.os == 'ubuntu-latest' && '--no-sandbox' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -20,3 +26,7 @@ jobs:
         run: cargo build --locked --quiet
       - name: Test
         run: cargo test --locked --quiet
+      - name: Render the sample film
+        run: |
+          cargo run --locked --quiet -- render examples/hello --out hello.mp4 --max-frames 90
+          test "$(wc -c < hello.mp4)" -gt 20000

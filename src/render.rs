@@ -580,7 +580,7 @@ mod tests {
              JSON.stringify(swCaptionPhrases(ws).map(p => p.words.map(w => w.text)));",
             &COMPONENTS[from..to]
         );
-        if !crate::chrome::chrome_path().exists() {
+        if !crate::chrome::chrome_for_tests() {
             return;
         }
         let got = crate::chrome::Chrome::open().and_then(|mut chrome| chrome.evaluate(&script)).unwrap();

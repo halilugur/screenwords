@@ -518,6 +518,19 @@ pub fn embedded_sound(html: &Path) -> Option<Vec<u8>> {
     crate::render::base64_decode(uri.split_once(',')?.1)
 }
 
+/// For tests that need Chrome: false (the test passes unrun) on a machine
+/// without it — unless SW_REQUIRE_CHROME is set, as on CI, where a missing
+/// Chrome is a failure and not a reason to skip.
+#[cfg(test)]
+pub(crate) fn chrome_for_tests() -> bool {
+    if chrome_path().exists() {
+        return true;
+    }
+    assert!(std::env::var_os("SW_REQUIRE_CHROME").is_none(), "SW_REQUIRE_CHROME is set and there is no Chrome at {}", chrome_path().display());
+    eprintln!("skipped: no Chrome at {}", chrome_path().display());
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
