@@ -39,6 +39,8 @@
   });
   const setUpEasel = async () => {
     if (window.__overlays === 'screenshot' || typeof CanvasRenderingContext2D.prototype.drawElementImage !== 'function') return false;
+    /* a scene in CSS 3D is drawn right only by the browser's compositor: this film is screenshotted */
+    if (swHtmlNeedsCompositor(D.components)) { window.__easelError = 'a scene uses CSS 3D or a backdrop filter'; return false; }
     const made = document.createElement('canvas');
     if (typeof made.requestPaint !== 'function') return false;
     made.setAttribute('content', 'drawable');

@@ -730,6 +730,20 @@ mod tests {
     }
 
     #[test]
+    fn a_film_in_css_3d_is_not_painted_in_the_page() {
+        // Painting the overlays straight into the frame drew a cube with its
+        // faces in the order they were written and a card's back face
+        // mirrored (7 Dec 2026): depth sorting and hidden back faces are the
+        // compositor's work. The library says which films need it and the
+        // render then takes screenshots of them.
+        assert!(COMPONENTS.contains("const SW_HTML_NEEDS_COMPOSITOR = /preserve-3d|backface-visibility|backdrop-filter/;"));
+        let fast = include_str!("assets/stage/fast.js");
+        let refused = fast.find("if (swHtmlNeedsCompositor(D.components))").expect("the render asks the library");
+        let set_up = fast.find("made.setAttribute('content', 'drawable');").expect("the easel is set up");
+        assert!(refused < set_up, "the question comes before the stage is moved into the canvas");
+    }
+
+    #[test]
     fn html_scenes_never_cover_the_captions() {
         // A scene's zIndex orders scenes among themselves; the whole scene layer
         // sits under the page's captions in the editor as in the player (scenes

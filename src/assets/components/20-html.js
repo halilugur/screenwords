@@ -46,6 +46,18 @@ const SW_HTML_THEME = [['paper', '--paper'], ['ink', '--ink'], ['accent', '--acc
 let swHtmlFrame = '';
 function swHtmlKey() { return swHtmlFrame; }
 const SW_HTML_READS_TIME = /var\(\s*--(t|p|since)\b/;
+/* What only the browser's compositor draws right: faces sorted by their
+   depth (preserve-3d), a face hidden when it turns away
+   (backface-visibility), and what lies behind an element taken into it
+   (backdrop-filter). Painting a scene straight into a canvas keeps their
+   shapes and loses exactly these. */
+const SW_HTML_NEEDS_COMPOSITOR = /preserve-3d|backface-visibility|backdrop-filter/;
+/* Whether any HTML scene among `comps` needs the compositor: a renderer
+   that paints the overlays itself takes screenshots of such a film instead. */
+function swHtmlNeedsCompositor(comps) {
+  return (comps || []).some(c => c && String(c.componentId || '').indexOf(SW_HTML_PREFIX) === 0
+    && SW_HTML_NEEDS_COMPOSITOR.test(String((c.params && c.params.css) || '') + String((c.params && c.params.html) || '')));
+}
 
 /* A scene's caption tones from its captionColor (#RRGGBB): the spoken word in the colour itself, the other
    words in a light tint of it and the caption band in a dark shade of it, so the captions read as part of the

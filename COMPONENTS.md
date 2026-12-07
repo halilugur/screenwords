@@ -739,6 +739,12 @@ drawing.
   button has no look until the scene's CSS gives it one.
 - Scripts do not run and CSS transitions are off: a frame must not depend on
   the one before it.
+- CSS 3D works: `perspective`, `rotateX/Y`, `transform-style: preserve-3d`
+  and `backface-visibility` give turning cards, cubes and tilted planes, with
+  their faces sorted by depth. A film whose scenes use `preserve-3d`,
+  `backface-visibility` or `backdrop-filter` is rendered from screenshots
+  (the browser's compositor is what draws those right), which takes two to
+  three times as long as a film without them.
 - `<img src="media/shot.png">` and `url(media/shot.png)` are embedded on
   export.
 
