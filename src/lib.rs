@@ -27,6 +27,7 @@
 pub mod align;
 pub mod audio;
 pub mod catalog;
+pub mod check;
 pub mod chrome;
 pub mod devtools;
 pub mod edits;

@@ -50,6 +50,12 @@ Usage:
       The last line printed is `report {…}`: what the file holds, the
       sound measured after encoding. Needs only Chrome (CHROME_PATH;
       CHROME_FLAGS adds flags, e.g. --no-sandbox in a container).
+  screenwords check <project> [--json]
+      One verdict on the whole film before it is rendered: looks at a moment
+      every second and measures the sound. Prints the problems (faults no
+      viewer should meet) and the warnings (judgements to make); exits 0
+      when there is no problem, 1 otherwise. --json prints check_film's
+      result instead. Needs Chrome.
   screenwords transcript <project> [--start S] [--end S] [--segment ID]
       get_transcript over the document.
   screenwords find <project> <query> | --kind number|filler|pause
@@ -131,6 +137,7 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
         "srt" => cmd_srt(&args[1..]),
         "tts" => cmd_tts(&args[1..]),
         "check-voice" => cmd_check_voice(&args[1..]),
+        "check" => cmd_check(&args[1..]),
         "dev" => cmd_dev(&args[1..]),
         "mcp" => cmd_mcp(),
         "call" => cmd_call(&args[1..]),
@@ -715,6 +722,37 @@ fn cmd_render(args: &[String]) -> Result<ExitCode, String> {
     println!("report {report}");
     println!("done {} in {:.1}s", out.display(), started.elapsed().as_secs_f64());
     Ok(ExitCode::SUCCESS)
+}
+
+/// `check <project> [--json]`: check_film's verdict, as lines or as JSON.
+fn cmd_check(args: &[String]) -> Result<ExitCode, String> {
+    let Some(target) = args.first() else {
+        return Err("check needs a project".into());
+    };
+    let project = load_project(Path::new(target))?;
+    let base = bundle_base(target).ok_or("check needs a project folder (a bundle), not a bare project.json")?;
+    let verdict = screenwords::check::check(&project, &base)?;
+    let ok = verdict.get("ok").and_then(Value::as_bool).unwrap_or(false);
+    if args.iter().any(|a| a == "--json") {
+        println!("{}", verdict.to_string_pretty(false));
+    } else {
+        for (key, mark) in [("problems", "✗"), ("warnings", "!")] {
+            for line in verdict.get(key).and_then(Value::as_array).unwrap_or(&[]).iter().filter_map(Value::as_str) {
+                println!("{mark} {line}");
+            }
+        }
+        let count = |key: &str| verdict.get(key).and_then(Value::as_array).map_or(0, |a| a.len());
+        println!(
+            "{} {} — {:.1} s, {} moments looked at, {} problem(s), {} warning(s)",
+            if ok { "✓ ok" } else { "✗ not ok" },
+            project.name(),
+            verdict.get("durationSeconds").and_then(Value::as_f64).unwrap_or(0.0),
+            verdict.get("picture").and_then(|p| p.get("moments")).and_then(Value::as_i64).unwrap_or(0),
+            count("problems"),
+            count("warnings")
+        );
+    }
+    Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
 /// `dev <script> [args]`: one of the repository's upkeep scripts.

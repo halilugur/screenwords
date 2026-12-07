@@ -1923,6 +1923,12 @@ fn set_project_settings(root: &mut Value, args: &Value) -> Result<(), EditError>
         loud.set("integratedLUFS", Value::from_f64(lufs));
         settings.set("loudness", loud);
     }
+    if let Some(v) = args.get("normalizeLoudness") {
+        let on = v.as_bool().ok_or_else(|| EditError::Validation { path: "normalizeLoudness".into(), message: "true or false".into() })?;
+        let mut loud = settings.get("loudness").cloned().unwrap_or_else(Value::obj);
+        loud.set("normalizeOnExport", Value::Bool(on));
+        settings.set("loudness", loud);
+    }
     if let Some(v) = args.get("chapterTitles") {
         let on = v.as_bool().ok_or_else(|| EditError::Validation { path: "chapterTitles".into(), message: "true or false".into() })?;
         settings.set("chapterTitles", Value::Bool(on));
@@ -3029,6 +3035,17 @@ mod tests {
         assert_eq!(first, music_asset("A film about the sea", r#"{"mood": "wonder"}"#));
         // A seed given is the seed used.
         assert_eq!(music_asset("A film about the sea", r#"{"mood": "wonder", "seed": 7}"#), "ast_music_wonder_7");
+    }
+
+    #[test]
+    fn levelling_on_export_is_a_setting() {
+        let mut d = doc();
+        let set = |d: &mut Document, json: &str| d.apply_edits(None, None, &[EditOp::new("set_project_settings", Value::parse(json).unwrap())]);
+        set(&mut d, r#"{"normalizeLoudness": true, "loudnessTargetLUFS": -16}"#).unwrap();
+        assert_eq!(d.project().settings().export_loudness().map(|l| l.0), Some(-16.0));
+        set(&mut d, r#"{"normalizeLoudness": false}"#).unwrap();
+        assert_eq!(d.project().settings().export_loudness(), None);
+        assert!(set(&mut d, r#"{"normalizeLoudness": "yes"}"#).is_err());
     }
 
     #[test]

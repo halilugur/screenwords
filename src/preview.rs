@@ -588,7 +588,16 @@ const SHEET_JS: &str = include_str!("assets/stage/sheet.js");
 /// then: entrances overshoot (springs, pops, particles flying in), so
 /// leaving the frame is judged on the settled box.
 pub(crate) fn measure_frames(html: &Path, out_dir: &Path, name: &str, scale: f64, times: &[f64], with_elements: bool) -> Result<Value, String> {
-    std::fs::create_dir_all(out_dir).map_err(|e| format!("cannot create {}: {e}", out_dir.display()))?;
+    measure_frames_kept(html, Some((out_dir, name)), scale, times, with_elements)
+}
+
+/// [`measure_frames`], writing the pictures and the sheet only when told
+/// where (`keep`: folder and name): a check of the whole film looks at
+/// hundreds of moments and keeps none.
+pub(crate) fn measure_frames_kept(html: &Path, keep: Option<(&Path, &str)>, scale: f64, times: &[f64], with_elements: bool) -> Result<Value, String> {
+    if let Some((out_dir, _)) = keep {
+        std::fs::create_dir_all(out_dir).map_err(|e| format!("cannot create {}: {e}", out_dir.display()))?;
+    }
     let mut stage = crate::chrome::Stage::open(html)?;
     stage.chrome.evaluate(&format!("window.__measure = {MEASURE_JS}; window.__detail = {DETAIL_JS}; window.__look = {LOOK_JS}; window.__shots = []; true"))?;
     let last = (stage.duration - 0.001).max(0.0);
@@ -606,12 +615,15 @@ pub(crate) fn measure_frames(html: &Path, out_dir: &Path, name: &str, scale: f64
         let mut components = measured(&mut stage, at, with_elements)?;
         let shot = stage.screenshot(scale, None, false)?;
         // The picture stays in the page for the sheet; detail and look are read from it there.
-        let seen = stage.chrome.evaluate(&format!(
-            "(async () => {{ const png = '{shot}'; __shots.push({{ png, label: '{at:.2} s' }}); return JSON.stringify({{ detail: await __detail(png), look: await __look(png) }}); }})()"
-        ))?;
+        let hold = if keep.is_some() { format!("__shots.push({{ png, label: '{at:.2} s' }}); ") } else { String::new() };
+        let seen = stage.chrome.evaluate(&format!("(async () => {{ const png = '{shot}'; {hold}return JSON.stringify({{ detail: await __detail(png), look: await __look(png) }}); }})()"))?;
         let seen = seen.as_str().and_then(|text| Value::parse(text).ok()).unwrap_or(Value::Null);
-        let file = out_dir.join(format!("{name}-{:06}.png", (at * 1000.0).round() as u64));
-        std::fs::write(&file, crate::render::base64_decode(&shot).ok_or("Chrome returned a broken picture")?).map_err(|e| format!("cannot write {}: {e}", file.display()))?;
+        let mut path = Value::Null;
+        if let Some((out_dir, name)) = keep {
+            let file = out_dir.join(format!("{name}-{:06}.png", (at * 1000.0).round() as u64));
+            std::fs::write(&file, crate::render::base64_decode(&shot).ok_or("Chrome returned a broken picture")?).map_err(|e| format!("cannot write {}: {e}", file.display()))?;
+            path = Value::str(&file.to_string_lossy());
+        }
         let later = (at + SETTLE_S).min(last);
         if later > at + 0.05 {
             stage.draw(later)?;
@@ -634,20 +646,24 @@ pub(crate) fn measure_frames(html: &Path, out_dir: &Path, name: &str, scale: f64
         }
         let mut frame = Value::obj();
         frame.set("time", Value::from_f64((at * 1000.0).round() / 1000.0));
-        frame.set("path", Value::str(&file.to_string_lossy()));
+        frame.set("path", path);
         frame.set("components", Value::Array(components));
         frame.set("detail", seen.get("detail").cloned().unwrap_or(Value::Null));
         frame.set("look", seen.get("look").cloned().unwrap_or(Value::Null));
         frames.push(frame);
     }
-    let sheet_png = stage.chrome.evaluate(&format!("({SHEET_JS})(__shots)"))?;
-    let sheet = out_dir.join(format!("{name}-sheet.png"));
-    std::fs::write(&sheet, sheet_png.as_str().and_then(crate::render::base64_decode).ok_or("the page drew no sheet")?).map_err(|e| format!("cannot write {}: {e}", sheet.display()))?;
+    let mut sheet_path = Value::Null;
+    if let Some((out_dir, name)) = keep {
+        let sheet_png = stage.chrome.evaluate(&format!("({SHEET_JS})(__shots)"))?;
+        let sheet = out_dir.join(format!("{name}-sheet.png"));
+        std::fs::write(&sheet, sheet_png.as_str().and_then(crate::render::base64_decode).ok_or("the page drew no sheet")?).map_err(|e| format!("cannot write {}: {e}", sheet.display()))?;
+        sheet_path = Value::str(&sheet.to_string_lossy());
+    }
     let mut report = Value::obj();
     report.set("width", Value::from_f64(stage.width));
     report.set("height", Value::from_f64(stage.height));
     report.set("duration", Value::from_f64(stage.duration));
-    report.set("sheet", Value::str(&sheet.to_string_lossy()));
+    report.set("sheet", sheet_path);
     report.set("frames", Value::Array(frames));
     Ok(report)
 }
