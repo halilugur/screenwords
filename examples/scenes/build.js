@@ -21,7 +21,6 @@ const CSS = `
 .scene { position: absolute; inset: 0; overflow: hidden; color: var(--ink); font-family: 'Mona Sans', sans-serif;
   background: radial-gradient(900px 900px at 85% 12%, color-mix(in srgb, var(--accent) 34%, transparent), transparent 70%),
     radial-gradient(1000px 1000px at 10% 62%, color-mix(in srgb, var(--accent2) 22%, transparent), transparent 70%), var(--paper); }
-.scene::after { content: ''; position: absolute; left: -10%; right: -10%; top: 1010px; height: 4px; background: color-mix(in srgb, var(--ink) 22%, transparent); transform: rotate(-4deg); }
 .in { animation: in 0.45s cubic-bezier(.2, .8, .2, 1) both; }
 @keyframes in { from { opacity: 0; transform: translateY(40px); } to { opacity: 1; transform: none; } }
 .kicker { position: absolute; left: 130px; top: 300px; font-size: 40px; font-weight: 700; letter-spacing: 6px; color: var(--accent); }
