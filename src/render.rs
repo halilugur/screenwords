@@ -39,11 +39,10 @@ pub fn film_duration(p: &Project) -> f64 {
         .filter_map(|c| p.component_window(c))
         .map(|(start, end)| end.unwrap_or(start).seconds())
         .fold(0.0_f64, f64::max);
+    // A length the author set is kept as long as it holds every word: a Short that loops ends on its last word.
     p.settings()
         .target_duration()
-        .map(|t| t.seconds())
-        .unwrap_or(speech_end + 1.0)
-        .max(speech_end + 0.5)
+        .map_or(speech_end + 1.0, |t| t.seconds().max(speech_end))
         .max(visual_end)
 }
 
@@ -474,6 +473,16 @@ mod tests {
             "transcripts":[{"words":[{"id":"late","end":{"value":10000,"timescale":1000}},
             {"id":"early","end":{"value":2000,"timescale":1000}}]}]}"#).unwrap();
         assert_eq!(render_data(&p).get("duration").and_then(Value::as_f64), Some(11.0));
+    }
+
+    #[test]
+    fn a_set_duration_may_end_on_the_last_word_but_not_inside_it() {
+        let film = |target: u32| {
+            Project::parse(&format!(r#"{{"schemaVersion":2,"id":"p","name":"P","settings":{{"targetDuration":{{"value":{target},"timescale":1000}}}},"tracks":[],
+                "transcripts":[{{"words":[{{"id":"w1","end":{{"value":20480,"timescale":1000}}}}]}}]}}"#)).unwrap()
+        };
+        assert_eq!(render_data(&film(20600)).get("duration").and_then(Value::as_f64), Some(20.6));
+        assert_eq!(render_data(&film(15000)).get("duration").and_then(Value::as_f64), Some(20.48));
     }
 
     #[test]
