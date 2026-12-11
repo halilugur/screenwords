@@ -1969,9 +1969,12 @@ fn import_audio(doc: &mut Document, base: Option<&std::path::Path>, args: &Value
     let current = root.get("settings").and_then(|s| s.get("targetDuration")).and_then(crate::rational::RationalTime::from_json).map(|r| r.seconds()).unwrap_or(0.0);
     // The narration is the length of a narrated video: an authored script's
     // estimate (often far too long or short) gives way to the real voice, and
-    // music or effects that run on past it are cut (the music fades out).
-    // Without a voice, they may lengthen the film.
+    // music that runs on past it is cut (it fades out). An effect laid on a
+    // narrated film leaves its length as it is: that length may have been set
+    // on purpose (a short that ends on its last word). Without a voice, music
+    // and effects may lengthen the film.
     let target = match voice_end(&root) {
+        Some(_) if role == "sfx" => current,
         Some(voice) => voice + VOICE_TAIL_S,
         None => current.max(end),
     };
@@ -2507,6 +2510,17 @@ mod tests {
             assert_eq!(voices(&doc), (1, 1), "after {name}");
         }
         assert!((doc.project().settings().target_duration().unwrap().seconds() - (3.0 + VOICE_TAIL_S)).abs() < 0.01, "the new voice sets the length");
+        // an effect keeps a length that was set on purpose
+        let settle = Value::parse(r#"{"edits":[{"tool":"set_project_settings","arguments":{"durationSeconds":3.2}}]}"#).unwrap();
+        call_tool(&server, &mut doc, "apply_edits", &settle).unwrap();
+        let mut fx = Value::obj();
+        fx.set("file", Value::str(dir.join("ilk.wav").to_str().unwrap()));
+        fx.set("role", Value::str("sfx"));
+        fx.set("start", Value::from_f64(1.0));
+        let fx_event = call_tool(&server, &mut doc, "import_audio", &fx).unwrap().get("eventId").and_then(Value::as_str).unwrap().to_string();
+        assert!((doc.project().settings().target_duration().unwrap().seconds() - 3.2).abs() < 0.01, "the effect left the length as set");
+        let drop_fx = Value::parse(&format!(r#"{{"edits":[{{"tool":"remove_audio","arguments":{{"eventId":"{fx_event}"}}}}]}}"#)).unwrap();
+        call_tool(&server, &mut doc, "apply_edits", &drop_fx).unwrap();
         // removing an audio event drops its asset too
         let mut m = Value::obj();
         m.set("file", Value::str(dir.join("ilk.wav").to_str().unwrap()));
