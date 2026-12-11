@@ -65,8 +65,8 @@ for (const op of [...PATH_OPS, 'beginPath', 'fill', 'stroke', 'clip', 'fillRect'
 }
 
 const ctx = vm.createContext({ console, Math, Map, Array, Object, String, Number, JSON, isFinite, parseFloat, parseInt, Path2D, DOMMatrix });
-vm.runInContext(src + '\n;globalThis.__sw = { SWDraw, swParsePath, swTrim, swBox, swBeat, swAutoDirect, swStoryBlocking, swStoryAt, SW_SIDE_POSES, swKitParts, SW_KIT_HATS, SW_OBJECTS, SW_SHOULDER, swM4, swSolidShape, swSolidObj };', ctx);
-const { SWDraw, swParsePath, swTrim, swBeat, swAutoDirect, swStoryBlocking, swStoryAt, SW_SIDE_POSES, swKitParts, SW_KIT_HATS, SW_OBJECTS, SW_SHOULDER, swM4, swSolidShape, swSolidObj } = ctx.__sw;
+vm.runInContext(src + '\n;globalThis.__sw = { SWDraw, swParsePath, swTrim, swBox, swBeat, swAutoDirect, swStoryBlocking, swStoryAt, SW_SIDE_POSES, swKitParts, SW_KIT_HATS, SW_OBJECTS, SW_SHOULDER, swM4, swSolidShape, swSolidObj, swSolidKey };', ctx);
+const { SWDraw, swParsePath, swTrim, swBeat, swAutoDirect, swStoryBlocking, swStoryAt, SW_SIDE_POSES, swKitParts, SW_KIT_HATS, SW_OBJECTS, SW_SHOULDER, swM4, swSolidShape, swSolidObj, swSolidKey } = ctx.__sw;
 
 let failed = 0;
 const near = (a, b, eps) => Math.abs(a - b) <= (eps ?? 1e-6);
@@ -152,6 +152,9 @@ function check(name, ok, detail) {
   const model = swSolidObj('# a square and a triangle\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\nf 1/1 2/2 -2');
   check('solid obj: a four-cornered face is two triangles, corners may be counted from the end', model.positions.length === 3 * 9 && near(model.normals[2], 1, 1e-6), model.positions.length / 9);
   check('solid obj: text that is no model is an empty one', swSolidObj('hello').positions.length === 0 && swSolidObj(null).positions.length === 0);
+  /* two leaves made in code: same length, same first corners, same faces, one corner apart */
+  const leafA = 'v 0 0 0\nv 1.0000 0 0\nv 1 1 0\nf 1 2 3', leafB = 'v 0 0 0\nv 0.2125 0 0\nv 1 1 0\nf 1 2 3';
+  check('solid obj: models that differ only inside keep their own shapes', leafA.length === leafB.length && swSolidKey(leafA) !== swSolidKey(leafB) && swSolidKey(leafA) === swSolidKey(String(leafA)), [swSolidKey(leafA), swSolidKey(leafB)].join(' '));
   /* where there is no WebGL nothing is drawn, and a point can still be placed */
   const r = SWDraw.solid(new MockCtx(), { camera: { yaw: 0, pitch: 0, distance: 10, target: [0, 1, 0] }, things: [{ shape: 'box' }] }, { W: 1080, H: 1920 });
   const mid = r.project([0, 1, 0]), right = r.project([1, 1, 0]), up = r.project([0, 2, 0]);

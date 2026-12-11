@@ -145,6 +145,15 @@ function swSolidObj(text) {
   return { positions: new Float32Array(P), normals: new Float32Array(N) };
 }
 
+/* A model's text as a short name for its shapes: FNV-1a over all of it,
+   so two models that differ anywhere are kept apart (models made in code
+   share their first corners and their faces, and often their length). */
+function swSolidKey(text) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return 'obj:' + text.length + ':' + (h >>> 0).toString(36);
+}
+
 /* The one WebGL picture solids are drawn into, with its programs and the
    shapes it has already been given. */
 let swSolidGL = null;
@@ -260,7 +269,7 @@ SWDraw.solid = (ctx, spec, o) => {
   };
   let reach = 1;
   for (const t of things) {
-    const mesh = typeof t.obj === 'string' ? buffers('obj:' + t.obj.length + ':' + t.obj.slice(0, 64) + t.obj.slice(-64), () => swSolidObj(t.obj))
+    const mesh = typeof t.obj === 'string' ? buffers(swSolidKey(t.obj), () => swSolidObj(t.obj))
       : buffers(String(t.shape || 'box') + ':' + JSON.stringify(t.size == null ? 1 : t.size), () => swSolidShape(String(t.shape || 'box'), t.size == null ? 1 : t.size));
     if (!mesh.count) continue;
     const at = Array.isArray(t.at) ? t.at : [0, 0, 0];
