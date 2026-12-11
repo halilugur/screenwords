@@ -35,21 +35,25 @@ const N_FRAMES: usize = 3000;
 /// Seconds of audio one encoder output frame stands for.
 const FRAME_S: f64 = 0.02;
 /// The models that can be asked for by name.
-pub const MODELS: [&str; 5] = ["tiny", "base", "small", "medium", "large-v3"];
+pub const MODELS: [&str; 5] = ["tiny", "base", "small", "medium", "large-v3-turbo"];
 
 /// Where a model's files live.
 pub fn model_dir(model: &str) -> PathBuf {
     crate::fetch::home().join("models").join(format!("whisper-{model}"))
 }
 
-/// The files of a model, fetched on its first use (small: about 970 MB).
+/// The files of a model, fetched on its first use (small: about 970 MB,
+/// large-v3-turbo: about 3.2 GB, its encoder's weights in a file of their own).
 fn ensure_model(model: &str) -> Result<PathBuf, String> {
     if !MODELS.contains(&model) {
         return Err(format!("model is one of {}", MODELS.join(", ")));
     }
     let dir = model_dir(model);
     let repo = format!("https://huggingface.co/onnx-community/whisper-{model}_timestamped/resolve/main");
-    let files = [("config.json", "config.json"), ("generation_config.json", "generation_config.json"), ("vocab.json", "vocab.json"), ("onnx/encoder_model.onnx", "encoder_model.onnx"), ("onnx/decoder_model_merged.onnx", "decoder_model_merged.onnx")];
+    let mut files = vec![("config.json", "config.json"), ("generation_config.json", "generation_config.json"), ("vocab.json", "vocab.json"), ("onnx/encoder_model.onnx", "encoder_model.onnx"), ("onnx/decoder_model_merged.onnx", "decoder_model_merged.onnx")];
+    if model.starts_with("large") {
+        files.push(("onnx/encoder_model.onnx_data", "encoder_model.onnx_data"));
+    }
     if files.iter().any(|(_, name)| !dir.join(name).exists()) {
         eprintln!("screenwords: fetching the Whisper {model} model (once) into {}", dir.display());
     }
@@ -280,7 +284,7 @@ pub struct Whisper {
 }
 
 impl Whisper {
-    /// Loads `model` (tiny, base, small, medium, large-v3), fetching it first when need be.
+    /// Loads `model` (tiny, base, small, medium, large-v3-turbo), fetching it first when need be.
     pub fn load(model: &str) -> Result<Whisper, String> {
         let dir = ensure_model(model)?;
         let session = |name: &str| Session::builder().and_then(|b| b.commit_from_file(dir.join(name))).map_err(|e| format!("{name}: {e}"));

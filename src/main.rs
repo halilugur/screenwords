@@ -108,7 +108,7 @@ Usage:
   screenwords setup [--whisper MODEL]... [--tts MODEL]...
       Fetch now what would otherwise be fetched on first use, so no render,
       alignment or narration waits for a download: the pinned Chrome (about
-      200 MB), for each --whisper (tiny, base, small, medium, large-v3) that
+      200 MB), for each --whisper (tiny, base, small, medium, large-v3-turbo) that
       Whisper model, and for each --tts (en, tr, s3, align) that voice
       model. Everything lands in ~/.screenwords (SCREENWORDS_HOME), voice
       models in ./tts-models when that folder is there.
