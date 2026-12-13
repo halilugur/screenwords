@@ -765,7 +765,8 @@ pub fn project_for_format(project: &Project, format: &str) -> Result<Project, St
 /// its offset moves, by at most `maxShift` seconds (default half a beat, at
 /// most 0.35), and the
 /// scenes that meet there move together. A transition across a cut moves
-/// with it. Cuts further than that from a beat stay where they are.
+/// with it. A cut never moves past the start of the word after it; when no
+/// beat within reach lies before that word, the cut stays where it is.
 /// A scene changes this long before the word it belongs to: the picture
 /// turns on the breath, not on the syllable.
 const CUT_BEFORE_WORD_S: f64 = 0.12;
@@ -888,6 +889,15 @@ fn snap_cuts_to_beats(root: &mut Value, fx: &mut SideEffects, args: &Value) -> R
     let secs = |v: Option<&Value>| v.and_then(|x| project.resolve_time(x).or_else(|| Project::anchor_offset(x))).map(|t| t.seconds()).unwrap_or(0.0);
     let origin = secs(music.get("start")) - secs(music.get("sourceStart")) + first_beat;
     let nearest = |t: f64| origin + ((t - origin) / beat).round() * beat;
+    // A cut opens the word after it: a beat past that word's start would cut
+    // into the word, so the beat on the other side is taken, or none.
+    let word_starts: Vec<f64> = project.words().iter().map(|w| w.start().seconds()).collect();
+    let latest_cut = |t: f64| word_starts.iter().copied().filter(|s| *s > t - 1e-6).fold(f64::INFINITY, f64::min) - 0.02;
+    let shift_to_beat = |t: f64| {
+        let near = nearest(t);
+        let other = if near > t { near - beat } else { near + beat };
+        [near, other].into_iter().find(|b| (b - t).abs() <= max_shift && *b <= latest_cut(t)).map_or(f64::INFINITY, |b| b - t)
+    };
 
     // Scene changes: where a scene (Scenes track, an HTML scene, footage,
     // a background) starts or ends, grouped by the moment they meet.
@@ -918,7 +928,7 @@ fn snap_cuts_to_beats(root: &mut Value, fx: &mut SideEffects, args: &Value) -> R
             if t <= 0.05 || t >= film_end - 0.05 || moves.iter().any(|(m, _)| (m - t).abs() < 0.001) {
                 continue;
             }
-            moves.push((t, nearest(t) - t));
+            moves.push((t, shift_to_beat(t)));
         }
     }
     let (snapped, stayed): (Vec<(f64, f64)>, Vec<(f64, f64)>) = moves.into_iter().partition(|(_, d)| d.abs() <= max_shift);
@@ -952,7 +962,7 @@ fn snap_cuts_to_beats(root: &mut Value, fx: &mut SideEffects, args: &Value) -> R
         snapped.len(),
         beat,
         largest,
-        if stayed.is_empty() { String::new() } else { format!("; {} cuts were further than {max_shift} s from a beat and stayed", stayed.len()) }
+        if stayed.is_empty() { String::new() } else { format!("; {} cuts had no beat within {max_shift:.2} s before their word and stayed", stayed.len()) }
     ));
     Ok(())
 }
@@ -3440,6 +3450,7 @@ mod tests {
         let k = b_start / beat;
         assert!((k - k.round()).abs() < 1e-3, "the cut sits on a beat: {b_start} / {beat}");
         assert!((b_start - cut_before).abs() <= beat / 2.0 + 1e-3);
+        assert!(b_start < d.project().word("w6").unwrap().start().seconds(), "the cut stays before its word");
         assert_eq!(b.get("timing").and_then(|t| t.get("start")).and_then(|s| s.get("wordId")).and_then(Value::as_str), Some("w6"), "still anchored to its word");
         let (iris_after, _, _) = window(&d, "transitionIris");
         assert!(((iris_after - iris_s) - (b_start - cut_before)).abs() < 1e-6, "the transition moved with its cut");
