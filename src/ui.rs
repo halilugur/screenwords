@@ -1211,6 +1211,7 @@ fn page_html() -> &'static str {
     PAGE_HTML.get_or_init(|| {
         PAGE.replace(crate::render::COMPONENTS_MARKER, crate::render::COMPONENTS)
             .replace(crate::render::FONTS_MARKER, crate::render::FONTS)
+            .replace(crate::render::THREE_MARKER, &format!("<script>{}</script>", crate::render::THREE))
     })
 }
 

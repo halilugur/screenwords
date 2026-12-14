@@ -23,11 +23,13 @@
   "preview_frames": ["elements","format","name","scale","times"],
   "redo": [],
   "render_video": ["format","wait"],
+  "set_scene3d": ["at","end","name","scene","start","until","z"],
   "set_scenes": ["css","scenes"],
   "set_theme": ["accent","accent2","accentInk","ink","look","paper","preset"],
   "start_from_template": ["language","sections","template"],
   "synthesize_speech": ["bed","lang","rate","seed","text","voice","voices"],
-  "undo": ["expectLabel"]
+  "undo": ["expectLabel"],
+  "update_scene3d": ["add","animate","name","remove","set"]
 },
-"edits": ["add_audio","add_chapter","add_component","add_music","add_sound","add_track","author_transcript","correct_transcript","cut_range","insert_clip","move_clip","remove_audio","remove_chapter","remove_clip","remove_component","rename_speaker","resolve_note","set_clip_framing_keyframe","set_project_settings","set_scenes","set_theme","snap_cuts_to_beats","trim_clip","update_audio","update_chapter","update_clip","update_component","update_track"]
+"edits": ["add_audio","add_chapter","add_component","add_music","add_sound","add_track","author_transcript","correct_transcript","cut_range","insert_clip","move_clip","remove_audio","remove_chapter","remove_clip","remove_component","rename_speaker","resolve_note","set_clip_framing_keyframe","set_project_settings","set_scene3d","set_scenes","set_theme","snap_cuts_to_beats","trim_clip","update_audio","update_chapter","update_clip","update_component","update_scene3d","update_track"]
 }

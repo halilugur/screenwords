@@ -1373,6 +1373,43 @@ mod tests {
     }
 
     #[test]
+    fn a_3d_scene_is_drawn_from_the_films_time_and_the_same_frame_twice() {
+        // A blue box and a phone under a sun, the camera pushing in at 2 s:
+        // three.js in the same Chrome. The frame at 1 s and the one at 3 s
+        // differ (the camera moved); the frame at 3 s drawn by a second page
+        // is the same, pixel for pixel.
+        if !crate::chrome::chrome_for_tests() {
+            return;
+        }
+        let _turn = ONE_PREVIEW.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = crate::chrome::temp_dir("sw-3d-").unwrap();
+        let mut doc = crate::edits::Document::new(crate::server::blank_project("t", true));
+        let scene = Value::parse(
+            r##"{"name": "kutu", "start": 0, "end": 4, "scene": {"background": "#101218", "camera": {"position": [0, 1.5, 7], "target": [0, 1, 0]},
+                "ground": {"color": "#2A2D35"}, "objects": [{"id": "kutu", "type": "box", "size": [1.6, 1.6, 1.6], "radius": 0.2, "position": [0, 0.8, 0], "material": {"color": "#3987E5"}, "spin": [0, 30, 0]},
+                {"id": "tel", "type": "phone", "height": 2, "position": [1.8, 1, 0]}],
+                "animate": [{"target": "camera", "at": 2, "duration": 0.5, "to": {"position": [0, 1.3, 4]}}]}}"##,
+        )
+        .unwrap();
+        doc.apply_edits(None, None, &[crate::edits::EditOp::new("set_scene3d", scene)]).unwrap();
+        let shot = |t: &str| {
+            let report = preview_frames(doc.project(), &dir, &Value::parse(&format!(r#"{{"times": [{t}]}}"#)).unwrap()).unwrap();
+            let problems = report.get("problems").and_then(Value::as_array).unwrap().to_vec();
+            assert!(problems.is_empty(), "{problems:?}");
+            let frame = &report.get("frames").and_then(Value::as_array).unwrap()[0];
+            let path = frame.get("path").and_then(Value::as_str).unwrap().to_string();
+            (std::fs::read(path).unwrap(), frame.get("components").and_then(Value::as_array).unwrap()[0].get("box").cloned().unwrap())
+        };
+        let (early, painted) = shot("1");
+        assert!(painted.get("w").and_then(Value::as_f64).unwrap() > 0.9, "the scene fills the frame: {painted}");
+        let (late, _) = shot("3");
+        let (again, _) = shot("3");
+        assert_ne!(early, late, "the camera moved between 1 s and 3 s");
+        assert_eq!(late, again, "the same frame drawn twice is the same picture");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn solid_things_are_drawn_where_the_camera_sees_them() {
         // A red box on a ground, lit: WebGL in the same Chrome that draws
         // everything else. It paints inside the part of the frame it was

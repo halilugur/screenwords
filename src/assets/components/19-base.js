@@ -107,8 +107,19 @@ function drawSharedComponents(ctx, W, H, time, comps, opts) {
     const enterProg = Math.min(1, (time - c.start) / Math.min(0.4, dur * 0.4));
     const easeOut = enterProg * (2 - enterProg);
 
+    // 0a. 3D scenes (scene3d_*, params.scene3d): three.js, from the film's time
+    if ((c.componentId && c.componentId.startsWith('scene3d_')) || (p.scene3d && typeof p.scene3d === 'object')) {
+      ctx.save();
+      try {
+        SWDraw.scene3d(ctx, c, p.scene3d, { W, H, time, localTime: Math.max(0, time - c.start), start: c.start, words: opts.words || [] });
+      } catch (err) {
+        if (c._failed3d !== err.message) { c._failed3d = err.message; console.warn('scene3d threw:', c.componentId, err); }
+      }
+      ctx.restore();
+    }
+
     // 0. Custom Code Overlays / Declarative Scene / SVG Vector Stage (codeOverlay_*, params.code, params.scene, params.svg)
-    if ((c.componentId && c.componentId.startsWith('codeOverlay_')) || p.code || Array.isArray(p.scene) || p.svg || Array.isArray(p.svgLayers)) {
+    else if ((c.componentId && c.componentId.startsWith('codeOverlay_')) || p.code || Array.isArray(p.scene) || p.svg || Array.isArray(p.svgLayers)) {
       ctx.save();
       const localTime = Math.max(0, time - c.start);
       const words = opts.words || [];

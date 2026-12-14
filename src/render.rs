@@ -323,8 +323,22 @@ pub fn render_html(p: &Project) -> String {
 pub fn render_html_in(p: &Project, base: Option<&Path>) -> String {
     // HTML parses script closing tags even inside a JavaScript string.
     let data = render_data_in(p, base).to_string().replace('<', "\\u003c");
-    page_html().replace("__DATA__", &data)
+    // three.js (1.3 MB) rides only with a film that has a 3D scene in it.
+    let three = if uses_3d(p) { format!("<script>{THREE}</script>") } else { String::new() };
+    page_html().replace(THREE_MARKER, &three).replace("__DATA__", &data)
 }
+
+/// Whether the film draws a 3D scene (`scene3d_<slug>`, or `params.scene3d`).
+pub fn uses_3d(p: &Project) -> bool {
+    p.tracks().iter().flat_map(|t| t.components().iter()).any(|c| {
+        c.get("componentId").and_then(Value::as_str).is_some_and(|id| id.starts_with("scene3d_")) || c.get("params").and_then(|p| p.get("scene3d")).is_some()
+    })
+}
+
+/// three.js, built for the page by `tools/vendor-three.mjs` (MIT licence in
+/// `assets/three/LICENSE`): one classic script that fills `window.THREE`.
+pub const THREE: &str = include_str!("assets/three/three.js");
+pub const THREE_MARKER: &str = "<!-- @@THREE@@ -->";
 
 /// The player template; `__DATA__` is replaced with the render data and the
 /// shared component library is injected at its marker.
@@ -353,6 +367,7 @@ pub const COMPONENTS: &str = concat!(
     include_str!("assets/components/02k-objects.js"),
     include_str!("assets/components/02l-space.js"),
     include_str!("assets/components/02m-solid.js"),
+    include_str!("assets/components/02n-scene3d.js"),
     include_str!("assets/components/03-extras.js"),
     include_str!("assets/components/04-backdrop.js"),
     include_str!("assets/components/05-common.js"),

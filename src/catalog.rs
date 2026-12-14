@@ -231,6 +231,7 @@ pub fn exists(component_id: &str) -> bool {
     // (userTemplate_<slug>) are project-local and always accepted.
     component_id.starts_with("codeOverlay_")
         || component_id.starts_with("htmlOverlay_")
+        || component_id.starts_with("scene3d_")
         || component_id.starts_with("userTemplate_")
         || component_id.starts_with("shape_")
         || component_id.starts_with("image_")
@@ -250,6 +251,21 @@ pub fn category_of(component_id: &str) -> Option<&'static str> {
 /// an agent learns the workflow from the tool itself.
 pub const HOW_TO: &str = "Characters: decide them once per project with apply_edits [{tool: set_project_settings, arguments: {cast: {host: {name: 'Host', kit: 'editorial', hair: 'bob' | 'short' | 'long' | 'curly' | 'bun' | 'bald' | 'hijab', beard?: 'full' | 'long', outfit?: 'blazer' | 'hoodie' | 'tshirt' | 'robe' | 'dress', hat?: 'turban' | 'fez' | 'cap', shoes?: 'sneaker' | 'boot' | 'slipper', age?: 'child' | 'adult' | 'elder', glasses?: true, hatColor, shoeColor, accentColor, skinColor, hairColor, jacketColor, shirtColor, pantsColor}}}}]; a member set to null leaves. Conversations (podcast, interview): 1) author_transcript {turns: [{speaker: 'host', text, gap?}], language} — the speaker is a cast name, a negative gap overlaps the previous line; 2) synthesize_speech {lang, voices: {host: 'F1', guest: 'M1'}}; 3) add_component conversation {seats: [{cast, role?}], title?, subtitle?, liveLabel?} plus kineticWords for captions. Gestures, listening, looks, lower thirds and the camera edit come from the speakers. Stories: the same cast and turns, then add_component story {scenes: [{startLine, set: 'park', cast: [{cast: 'host', enter: 'left'}], actions?: [{line, type: 'handshake', a, b}]}]} — see list_components {componentId: 'story'}. Deliver with export_html (player) and render_video (MP4). One character anywhere: a codeOverlay_<slug> whose params.code calls sw.character(ctx, {cast: 'host', x, y, scale, pose, pointAt, emotion}). list_components {componentId} gives a component's params.";
 
+/// How a 3D scene is written (`scene3d_<slug>`, set_scene3d / update_scene3d).
+pub const SCENE3D_DOC: &str = "A 3D scene drawn with three.js into the frame, made with set_scene3d {name, scene, at?, until?} and changed with update_scene3d. params.scene3d is data, not code: \
+{background: '#0E1116' (null: transparent, laid over what is drawn under it), fog: {color, near, far}, environment: 'studio' (a studio's light, for reflections on metal and glass), \
+camera: {fov (35), position [x, y, z] (0, 1.6, 7), target [x, y, z] (0, 1, 0), orbit?: {radius, height, from (deg), speed (deg per second)}}, \
+lights: [{type: ambient | hemisphere | directional | point | spot, color, intensity, position, target, shadow: true, shadowArea}] (default: a sky light and a sun with shadows), \
+ground: {color, size, y, shadowOnly: true (only the shadows, over a background)}, \
+objects: [{id, type, position, rotation (degrees about x, y, z), scale, material: {color, metalness, roughness, emissive, emissiveIntensity, opacity, wireframe, flat, unlit, map (an image path)}, spin: [x, y, z] degrees per second, float: {amount, speed} (bobbing), shadow: false, visible, children: [objects]}], \
+animate: [{target: 'camera' | an object's id, at: a word id (when it is spoken) | seconds into the scene, duration (0.8), ease: easeInOut | easeOut | easeIn | linear | backOut | spring, to: {position, rotation, scale, opacity, target, fov}}]}. \
+Types: box {size [w, h, d], radius (rounded edges)}, sphere {radius}, cylinder {radius, radiusTop, height}, cone {radius, height}, torus {radius, tube}, capsule {radius, length}, plane {size [w, h]}, \
+text {text (\\n for lines), height (of a line), color, weight, font, background, padding, radius, align, billboard (always faces the camera)} set with the page's own fonts so İ ı ğ ş are right, \
+image {src (import_image's path), height | width} and phone {height (3), color (the body), screen (an image path: filled like cover), screenColor}, group {children}. \
+Lengths are the scene's own units, y is up, a person is about 1.7 tall. Steps of one target run in the order they start, each from where the one before left off: a camera can push in on one word, swing round on the next. \
+Nothing moves by itself: every frame follows from the film's time, so it renders the same however often it is drawn. The scene sits under the captions and HTML scenes; z orders it among the canvas components. \
+Look at it with preview_frames before rendering; a scene that paints nothing means there is no WebGL in the browser.";
+
 /// The params of the components whose shape an agent cannot guess.
 pub fn params_doc(component_id: &str) -> Option<&'static str> {
     if component_id.starts_with("codeOverlay_") {
@@ -257,6 +273,9 @@ pub fn params_doc(component_id: &str) -> Option<&'static str> {
     }
     if component_id.starts_with("htmlOverlay_") {
         return Some("A scene drawn by the browser: params.html (markup; SVG inline is fine) and params.css, laid over the canvas in a box 1080 px wide and as tall as the frame's shape gives (1920 for 9:16), under the captions. Use it where layout and type are the point — cards, lists, tables, a UI, a diagram in SVG — and CSS animation for the motion. Time is the film's: every animation is paused and set to the frame being drawn, so write ordinary @keyframes with animation-fill-mode both. An animation that moves an element by transform replaces the element's own transform while it runs and after it ends (both): put the placement (centring with translate(-50%), a rotation) on a wrapper and animate the child, or the element jumps out of place. An animation runs from the start of the scene; an element with data-at=\"w12\" is hidden until that word is spoken and its animations (and its children's) run from that word; data-until=\"w20\" hides it again. A hidden element still takes its place in the layout: two elements that take turns in the same spot (a switch on, then off) are positioned absolutely, or the second lands under the first. Custom properties for calc(): --t (seconds into the scene), --p (0..1 through it), --since on a data-at element, and the theme as --paper, --ink, --accent, --accent2, --accent-ink. The browser's default styles are removed: headings, <b>, lists, tables and buttons carry no look of their own, so style everything the scene shows. Scripts do not run and CSS transitions are off (a frame must not depend on the one before). Stays above every canvas component and under the captions; zIndex orders HTML scenes among themselves. params.captionColor (#RRGGBB) gives the captions the scene's colour while it is on show: the spoken word in it, the other words in a light tint, and the scene gets --caption-band (a dark shade), --caption-base and --caption-word to paint its own caption band with (background: var(--caption-band, #111)). Pick it from the scene's palette. Put imported pictures in the markup as <img src=\"media/shot.png\"> — the path is embedded on export. For particles, physics or per-frame drawing use a codeOverlay_<slug> instead.");
+    }
+    if component_id.starts_with("scene3d_") {
+        return Some(SCENE3D_DOC);
     }
     match component_id {
         "conversation" => Some("A podcast / interview studio acted by the project's cast and directed from a transcript authored with turns. params: seats [{cast (a settings.cast name, also the speaker id), role?, color? (#hex), name?}] (1-6), title?, subtitle?, liveLabel? (e.g. 'LIVE'), camera?: 'auto' (close-ups on long lines, wide on reactions) | 'wide', lowerThirds? (default true: name and role the first time a seat speaks), intro? (default true: the title band slides in). Seats lay out for portrait and landscape. Pair with kineticWords {speakerColors?: {cast: '#hex'}} for captions."),

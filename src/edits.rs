@@ -21,8 +21,8 @@ pub const MAX_EDITS: usize = 200;
 /// the edit engine really answers to.
 pub const EDIT_TOOLS: &[&str] = &[
     "add_audio", "add_chapter", "add_component", "add_music", "add_sound", "add_track", "author_transcript", "correct_transcript", "cut_range", "insert_clip", "move_clip", "remove_audio",
-    "remove_chapter", "remove_clip", "remove_component", "rename_speaker", "resolve_note", "set_clip_framing_keyframe", "set_project_settings", "set_scenes", "set_theme", "snap_cuts_to_beats",
-    "trim_clip", "update_audio", "update_chapter", "update_clip", "update_component", "update_track",
+    "remove_chapter", "remove_clip", "remove_component", "rename_speaker", "resolve_note", "set_clip_framing_keyframe", "set_project_settings", "set_scene3d", "set_scenes", "set_theme", "snap_cuts_to_beats",
+    "trim_clip", "update_audio", "update_chapter", "update_clip", "update_component", "update_scene3d", "update_track",
 ];
 
 /// Generates app-style ids: prefix + 8 lowercase base36 chars ("cmp_pb5jmy5f").
@@ -443,6 +443,8 @@ fn apply_one(
                 "author_transcript" => author_transcript(root, &args)?,
                 "snap_cuts_to_beats" => snap_cuts_to_beats(root, fx, &args)?,
                 "set_scenes" => set_scenes(root, gen_id, fx, &args)?,
+                "set_scene3d" => set_scene3d(root, gen_id, fx, &args)?,
+                "update_scene3d" => update_scene3d(root, &args)?,
                 other => {
                     return Err(EditError::Unsupported {
                         path: "edits".into(),
@@ -855,6 +857,173 @@ fn set_scenes(root: &mut Value, gen_id: &mut IdGen, fx: &mut SideEffects, args: 
     Ok(())
 }
 
+/// The object types a 3D scene draws (`assets/components/02n-scene3d.js`).
+pub const SCENE3D_TYPES: &[&str] = &["group", "box", "sphere", "cylinder", "cone", "torus", "capsule", "plane", "text", "image", "phone"];
+
+/// A 3D scene's objects are known types with unique ids, and every step it
+/// animates moves the camera or one of them.
+fn check_scene3d(scene: &Value) -> Result<(), EditError> {
+    let invalid = |path: String, message: String| EditError::Validation { path, message };
+    if scene.as_object().is_none() {
+        return Err(invalid("scene".into(), "an object: {camera, lights, objects, animate, background, environment, ground, fog}".into()));
+    }
+    let mut ids: Vec<String> = Vec::new();
+    fn walk(objects: &[Value], path: &str, ids: &mut Vec<String>) -> Result<(), EditError> {
+        for (i, o) in objects.iter().enumerate() {
+            let at = format!("{path}[{i}]");
+            let ty = o.get("type").and_then(Value::as_str).unwrap_or("box");
+            if !SCENE3D_TYPES.contains(&ty) {
+                return Err(EditError::Validation { path: format!("{at}.type"), message: format!("'{ty}' is not a 3D object type; known: {}", SCENE3D_TYPES.join(", ")) });
+            }
+            if let Some(id) = o.get("id").and_then(Value::as_str) {
+                if id == "camera" || ids.iter().any(|x| x == id) {
+                    return Err(EditError::Validation { path: format!("{at}.id"), message: format!("'{id}' is taken: every object's id is its own, and 'camera' is the camera's") });
+                }
+                ids.push(id.to_string());
+            }
+            if let Some(children) = o.get("children").and_then(Value::as_array) {
+                walk(children, &format!("{at}.children"), ids)?;
+            }
+        }
+        Ok(())
+    }
+    walk(scene.get("objects").and_then(Value::as_array).unwrap_or(&[]), "scene.objects", &mut ids)?;
+    for (i, step) in scene.get("animate").and_then(Value::as_array).unwrap_or(&[]).iter().enumerate() {
+        let target = step.get("target").and_then(Value::as_str).unwrap_or("camera");
+        if target != "camera" && !ids.iter().any(|x| x == target) {
+            return Err(invalid(format!("scene.animate[{i}].target"), format!("no object '{target}' in the scene (objects with ids: {})", if ids.is_empty() { "none".into() } else { ids.join(", ") })));
+        }
+        if step.get("to").and_then(Value::as_object).is_none() {
+            return Err(invalid(format!("scene.animate[{i}].to"), "required: {position, rotation, scale, opacity, target, fov}".into()));
+        }
+    }
+    Ok(())
+}
+
+/// set_scene3d {name, scene, at? (word id), until? (word id), start? / end? (seconds), z?}: the 3D scene
+/// `scene3d_<name>`, replacing one of that name. It runs from its word (or 0) to the next word given (or the
+/// film's end), like an HTML scene.
+fn set_scene3d(root: &mut Value, gen_id: &mut IdGen, fx: &mut SideEffects, args: &Value) -> Result<(), EditError> {
+    let invalid = |path: &str, message: &str| EditError::Validation { path: path.into(), message: message.into() };
+    let name = args.get("name").and_then(Value::as_str).filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).ok_or_else(|| invalid("name", "required: a slug (letters, digits, - or _)"))?;
+    let scene = args.get("scene").ok_or_else(|| invalid("scene", "required: {camera, lights, objects, animate, ...}"))?;
+    check_scene3d(scene)?;
+    let id = format!("scene3d_{name}");
+    for track in tracks_mut(root).iter_mut() {
+        if let Some(components) = track.get_mut("components").and_then(Value::as_array_mut) {
+            components.retain(|c| c.get("componentId").and_then(Value::as_str) != Some(id.as_str()));
+        }
+    }
+    let project = Project::parse(&root.to_string()).map_err(|e| invalid("project", &e.to_string()))?;
+    let edge = |word: &str, seconds: &str, otherwise: f64| {
+        let mut v = Value::obj();
+        match (args.get(word).and_then(Value::as_str), args.get(seconds).and_then(Value::as_f64)) {
+            (Some(w), _) => {
+                v.set("wordId", Value::str(w));
+                v.set("offset", Value::from_f64(-CUT_BEFORE_WORD_S));
+            }
+            (None, Some(s)) => v.set("seconds", Value::from_f64(s)),
+            (None, None) => v.set("seconds", Value::from_f64(otherwise)),
+        }
+        v
+    };
+    let mut params = Value::obj();
+    params.set("scene3d", scene.clone());
+    let mut component = Value::obj();
+    component.set("componentId", Value::str(&id));
+    component.set("start", edge("at", "start", 0.0));
+    component.set("end", edge("until", "end", crate::render::film_duration(&project)));
+    component.set("params", params);
+    if let Some(z) = args.get("z") {
+        component.set("zIndex", z.clone());
+    }
+    add_component(root, gen_id, fx, &component).map(|_| ())
+}
+
+/// update_scene3d {name, set? {path: value}, add? [objects], remove? [ids], animate? [steps]}: changes part of
+/// a 3D scene. A path runs through the scene's keys; under objects (and children) a step is an object's id:
+/// "camera.fov", "objects.phone.position", "objects.phone.material.color", "lights.0.intensity".
+fn update_scene3d(root: &mut Value, args: &Value) -> Result<(), EditError> {
+    let invalid = |path: String, message: String| EditError::Validation { path, message };
+    let name = args.get("name").and_then(Value::as_str).ok_or_else(|| invalid("name".into(), "required".into()))?;
+    let id = format!("scene3d_{name}");
+    let component = tracks_mut(root)
+        .iter_mut()
+        .filter_map(|t| t.get_mut("components").and_then(Value::as_array_mut))
+        .flat_map(|cs| cs.iter_mut())
+        .find(|c| c.get("componentId").and_then(Value::as_str) == Some(id.as_str()))
+        .ok_or_else(|| EditError::NotFound { path: "name".into(), message: format!("no 3D scene '{name}' (set_scene3d makes one)") })?;
+    let scene = component.get_mut("params").and_then(|p| p.get_mut("scene3d")).ok_or_else(|| invalid("name".into(), format!("{id} has no params.scene3d")))?;
+    let mut next = scene.clone();
+    fn find_by_id<'a>(objects: &'a mut Vec<Value>, id: &str) -> Option<&'a mut Value> {
+        for o in objects.iter_mut() {
+            if o.get("id").and_then(Value::as_str) == Some(id) {
+                return Some(o);
+            }
+            if let Some(found) = o.get_mut("children").and_then(Value::as_array_mut).and_then(|c| find_by_id(c, id)) {
+                return Some(found);
+            }
+        }
+        None
+    }
+    if let Some(sets) = args.get("set").and_then(Value::as_object) {
+        for (path, value) in sets.iter() {
+            let steps: Vec<&str> = path.split('.').filter(|s| !s.is_empty()).collect();
+            let (last, parents) = steps.split_last().ok_or_else(|| invalid(format!("set.{path}"), "an empty path".into()))?;
+            let mut at: &mut Value = &mut next;
+            let mut under_objects = false;
+            for step in parents {
+                let here = at;
+                at = if here.as_array().is_some() {
+                    let list = here.as_array_mut().unwrap();
+                    if under_objects {
+                        find_by_id(list, step).ok_or_else(|| invalid(format!("set.{path}"), format!("no object '{step}'")))?
+                    } else {
+                        let i: usize = step.parse().map_err(|_| invalid(format!("set.{path}"), format!("'{step}' in a list: an index")))?;
+                        list.get_mut(i).ok_or_else(|| invalid(format!("set.{path}"), format!("no item {i}")))?
+                    }
+                } else {
+                    if here.get(step).is_none() {
+                        here.set(step, Value::obj());
+                    }
+                    here.get_mut(step).unwrap()
+                };
+                under_objects = *step == "objects" || *step == "children";
+            }
+            at.set(last, value.clone());
+        }
+    }
+    if let Some(remove) = args.get("remove").and_then(Value::as_array) {
+        let gone: Vec<&str> = remove.iter().filter_map(Value::as_str).collect();
+        fn prune(objects: &mut Vec<Value>, gone: &[&str]) {
+            objects.retain(|o| !o.get("id").and_then(Value::as_str).is_some_and(|id| gone.contains(&id)));
+            for o in objects.iter_mut() {
+                if let Some(c) = o.get_mut("children").and_then(Value::as_array_mut) {
+                    prune(c, gone);
+                }
+            }
+        }
+        if let Some(objects) = next.get_mut("objects").and_then(Value::as_array_mut) {
+            prune(objects, &gone);
+        }
+        if let Some(steps) = next.get_mut("animate").and_then(Value::as_array_mut) {
+            steps.retain(|s| !s.get("target").and_then(Value::as_str).is_some_and(|t| gone.contains(&t)));
+        }
+    }
+    if let Some(add) = args.get("add").and_then(Value::as_array) {
+        if next.get("objects").and_then(Value::as_array).is_none() {
+            next.set("objects", Value::Array(Vec::new()));
+        }
+        next.get_mut("objects").and_then(Value::as_array_mut).unwrap().extend(add.iter().cloned());
+    }
+    if let Some(steps) = args.get("animate") {
+        next.set("animate", steps.clone());
+    }
+    check_scene3d(&next)?;
+    *scene = next;
+    Ok(())
+}
+
 fn snap_cuts_to_beats(root: &mut Value, fx: &mut SideEffects, args: &Value) -> Result<(), EditError> {
     let project = Project::parse(&root.to_string()).map_err(|e| EditError::Validation { path: "project".into(), message: e.to_string() })?;
     // The grid: the first generated music bed's beats on the timeline.
@@ -972,7 +1141,7 @@ fn snap_cuts_to_beats(root: &mut Value, fx: &mut SideEffects, args: &Value) -> R
 /// background or a whole drawn scene.
 fn is_scene(on_scenes_track: bool, c: &Value) -> bool {
     let id = c.get("componentId").and_then(Value::as_str).unwrap_or("");
-    on_scenes_track || id.starts_with("htmlOverlay_") || id == "videoClip" || matches!(crate::catalog::category_of(id), Some("background" | "scene"))
+    on_scenes_track || id.starts_with("htmlOverlay_") || id.starts_with("scene3d_") || id == "videoClip" || matches!(crate::catalog::category_of(id), Some("background" | "scene"))
 }
 
 /// Moves a timing spec by `delta` seconds: a word anchor's offset, or an
@@ -3454,6 +3623,49 @@ mod tests {
         assert_eq!(b.get("timing").and_then(|t| t.get("start")).and_then(|s| s.get("wordId")).and_then(Value::as_str), Some("w6"), "still anchored to its word");
         let (iris_after, _, _) = window(&d, "transitionIris");
         assert!(((iris_after - iris_s) - (b_start - cut_before)).abs() < 1e-6, "the transition moved with its cut");
+    }
+
+    #[test]
+    fn a_3d_scene_runs_from_its_word_is_checked_and_changes_in_parts() {
+        let mut d = Document::new(crate::server::blank_project("3D", true));
+        d.apply_edits(None, None, &[EditOp::new("author_transcript", Value::parse(r#"{"text":"Bir iki üç dört beş altı yedi sekiz"}"#).unwrap())]).unwrap();
+        fn set(d: &mut Document, scene: &str) -> Result<(), EditError> {
+            d.apply_edits(None, None, &[EditOp::new("set_scene3d", Value::parse(scene).unwrap())]).map(|_| ())
+        }
+        set(&mut d, r#"{"name":"t","at":"w3","scene":{"objects":[{"id":"tel","type":"phone","position":[0,1,0]},{"id":"yazi","type":"text","text":"İğne"}],
+            "animate":[{"target":"camera","at":"w5","to":{"position":[0,1,4]}},{"target":"tel","at":"w6","to":{"rotation":[0,30,0]}}]}}"#).unwrap();
+        let comps = |d: &Document| -> Vec<Value> {
+            d.project().components().into_iter().filter(|c| c.get("componentId").and_then(Value::as_str) == Some("scene3d_t")).map(|c| c.clone()).collect()
+        };
+        let c = comps(&d);
+        assert_eq!(c.len(), 1);
+        let (start, _) = d.project().component_window(&c[0]).unwrap();
+        let w3 = d.project().words().iter().find(|w| w.id() == "w3").unwrap().start().seconds();
+        assert!((start.seconds() - (w3 - 0.12)).abs() < 0.01, "it starts on its word: {} vs {}", start.seconds(), w3);
+        // Set again with the same name: replaced, not doubled.
+        set(&mut d, r#"{"name":"t","scene":{"objects":[{"id":"tel","type":"phone"}]}}"#).unwrap();
+        assert_eq!(comps(&d).len(), 1);
+        // Checked: an unknown type, a step for nothing, an id used twice.
+        let bad_type = set(&mut d, r#"{"name":"t","scene":{"objects":[{"type":"teapot"}]}}"#).unwrap_err();
+        assert!(bad_type.message().contains("teapot") && bad_type.message().contains("phone"), "{}", bad_type.message());
+        let no_target = set(&mut d, r#"{"name":"t","scene":{"objects":[{"id":"a"}],"animate":[{"target":"b","to":{"scale":2}}]}}"#).unwrap_err();
+        assert!(no_target.message().contains("no object 'b'"), "{}", no_target.message());
+        assert!(set(&mut d, r#"{"name":"t","scene":{"objects":[{"id":"a"},{"id":"a","type":"sphere"}]}}"#).is_err());
+        // Changed in parts: a path through ids, an object added and one taken away with its steps.
+        set(&mut d, r#"{"name":"t","scene":{"camera":{"fov":35},"objects":[{"id":"grup","type":"group","children":[{"id":"tel","type":"phone"}]},{"id":"top","type":"sphere"}],
+            "animate":[{"target":"top","at":1,"to":{"scale":2}}]}}"#).unwrap();
+        d.apply_edits(None, None, &[EditOp::new("update_scene3d", Value::parse(r##"{"name":"t","set":{"camera.fov":28,"objects.grup.children.tel.position":[1,2,3],"objects.tel.color":"#FF0000"},
+            "add":[{"id":"kup","type":"box"}],"remove":["top"]}"##).unwrap())]).unwrap();
+        let scene = comps(&d)[0].get("params").and_then(|p| p.get("scene3d")).cloned().unwrap();
+        assert_eq!(scene.get("camera").and_then(|c| c.get("fov")).and_then(Value::as_f64), Some(28.0));
+        let tel = &scene.get("objects").and_then(Value::as_array).unwrap()[0].get("children").and_then(Value::as_array).unwrap()[0];
+        assert_eq!(tel.get("position").map(|p| p.to_string()), Some("[1,2,3]".into()));
+        assert_eq!(tel.get("color").and_then(Value::as_str), Some("#FF0000"), "an id found inside a group");
+        let ids: Vec<&str> = scene.get("objects").and_then(Value::as_array).unwrap().iter().filter_map(|o| o.get("id").and_then(Value::as_str)).collect();
+        assert_eq!(ids, ["grup", "kup"]);
+        assert!(scene.get("animate").and_then(Value::as_array).unwrap().is_empty(), "the step for the removed object went with it");
+        let missing = d.apply_edits(None, None, &[EditOp::new("update_scene3d", Value::parse(r#"{"name":"t","set":{"objects.yok.position":[0,0,0]}}"#).unwrap())]).unwrap_err();
+        assert!(missing.message().contains("no object 'yok'"), "{}", missing.message());
     }
 
     #[test]

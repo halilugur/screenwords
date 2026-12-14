@@ -48,6 +48,7 @@
 "parsePath": {"call":"parsePath(d)","doc":"SVG path data as flattened subpaths [{pts, closed, len}], cached per string."},
 "pathLength": {"call":"pathLength(d)","doc":"Total length of an SVG path, in its own units."},
 "pointOnPath": {"call":"pointOnPath(d, t)","doc":"Point and unit tangent at fraction t of a path: motion along a path."},
+"scene3d": {"call":"scene3d(ctx, comp, spec, env)","doc":"Draws the scene for this frame into the frame's context. Returns false (and draws nothing) where there is no three.js or no WebGL."},
 "scenery": {"call":"scenery(ctx, spec, o)","doc":"A described place drawn from parts: spec {theme, inside, floor, pieces, ...} as the story component takes it, o {W, H, time, camX}."},
 "seatDrop": {"call":"seatDrop(style)","doc":"How far a seated figure's hips drop (local units) in a character style."},
 "set": {"call":"set(ctx, name, o)","doc":"Draw a set. Unknown names fall back to the studio."},
