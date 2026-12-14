@@ -187,6 +187,8 @@ function sw3dObject(st, o) {
     node = mesh(new THREE.PlaneGeometry(w, h), mat);
     node.castShadow = false;
     node.userData.billboard = !!o.billboard;
+    /* onTop: type that must stay readable whatever stands in front of it */
+    if (o.onTop) { mat.depthTest = false; mat.depthWrite = false; node.renderOrder = 999; }
   } else if (type === 'image') {
     const tex = sw3dTexture(st, o.src);
     const img = tex && tex.image;
