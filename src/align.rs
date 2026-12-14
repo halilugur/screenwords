@@ -288,7 +288,8 @@ pub struct Difference {
 /// Aligns a script, read with its `say_as` readings, to what was heard:
 /// the words' times, the stats, and every word heard otherwise than said.
 pub fn check(script: &[String], say_as: &[(String, String)], heard: &[Heard]) -> (Vec<(f64, f64)>, AlignStats, Vec<Difference>) {
-    let spoken: Vec<String> = script.iter().map(|w| spoken_form(w, say_as)).collect();
+    let say_as = heard_as_said(say_as, heard);
+    let spoken: Vec<String> = script.iter().map(|w| spoken_form(w, &say_as)).collect();
     let (spans, stats) = align_words(&spoken, heard);
     let differences = stats
         .words
@@ -332,6 +333,20 @@ fn edit_distance(a: &[char], b: &[char]) -> usize {
         }
     }
     row[b.len()]
+}
+
+/// The readings the recognizer actually wrote down. A recognizer that knows a
+/// word writes it as it is spelled however it was said: the voice says
+/// "Çet Ci Pi Ti" and Whisper writes "ChatGPT". Matching such a word against
+/// its reading pairs no letters, and the alignment's coverage fell under the
+/// bar (14 Dec 2026, Silikon Kahvesi: 0.94 and 0.939 on two Shorts once
+/// ChatGPT was read "Çet Ci Pi Ti"). A reading is kept only while the heard
+/// text has it at least as often as the spelling.
+fn heard_as_said(say_as: &[(String, String)], heard: &[Heard]) -> Vec<(String, String)> {
+    let folded = |s: &str| -> String { s.chars().filter_map(fold_char).collect() };
+    let all: String = heard.iter().map(|(t, _, _)| folded(t)).collect();
+    let count = |s: &str| if s.is_empty() { 0 } else { all.matches(s).count() };
+    say_as.iter().filter(|(written, said)| count(&folded(said)) >= count(&folded(written))).cloned().collect()
 }
 
 /// A script word as the voice was told to say it: `say_as` maps a written
@@ -394,6 +409,23 @@ mod tests {
         let off: Vec<(&str, &str)> = stats.words.iter().zip(&script).filter(|(w, _)| w.distance > 0).map(|(w, s)| (s.as_str(), w.heard.as_str())).collect();
         assert_eq!(off, vec![("gizlemiyor", "gizleniyor")], "{:?}", stats.words);
         assert_eq!(stats.words[2].distance, 1);
+    }
+
+    #[test]
+    fn a_reading_the_recognizer_wrote_as_spelled_matches_the_spelling() {
+        // The voice said "Çet Ci Pi Ti"; Whisper knew the word and wrote "ChatGPT'ye".
+        let say_as = vec![("ChatGPT".to_string(), "Çet Ci Pi Ti".to_string())];
+        let script = words("Aynı soruyu ChatGPT'ye sordum");
+        let heard: Vec<Heard> = [("Aynı", 0.0, 0.3), ("soruyu", 0.3, 0.8), ("ChatGPT'ye", 0.8, 1.6), ("sordum", 1.6, 2.0)]
+            .iter()
+            .map(|(w, s, e)| (w.to_string(), *s, *e))
+            .collect();
+        let (_, stats, differences) = check(&script, &say_as, &heard);
+        assert!(differences.is_empty(), "{differences:?}");
+        assert!(stats.coverage > 0.99, "{}", stats.coverage);
+        // Heard as said, the reading stays (the Derin Dalış line above).
+        let said: Vec<Heard> = [("çetçi", 0.0, 0.4), ("pitiye", 0.4, 0.8)].iter().map(|(w, s, e)| (w.to_string(), *s, *e)).collect();
+        assert_eq!(heard_as_said(&say_as, &said), say_as);
     }
 
     #[test]
