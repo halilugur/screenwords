@@ -76,7 +76,11 @@ Usage:
       than two letters, digits aside), then a natural pace (1.9-2.9 words a
       second), then the liveliest pitch.
       --say-as holds {written: reading} for words read otherwise on purpose.
-      --heard-out writes what Whisper heard in the take to use, as
+      --model is a Whisper model (tiny, base, small, medium, large-v3-turbo)
+      or tinyasr: smaller, faster and closer to the words in Turkish, run by
+      the separate program tinyasr-hear (SCREENWORDS_TINYASR names it when
+      it is not on the PATH).
+      --heard-out writes what was heard in the take to use, as
       [{text, start, end}]: import_audio {heard: FILE} times the words from
       it, so the recording is recognized once.
   screenwords mcp
@@ -105,13 +109,14 @@ Usage:
       console.log prints. --new starts from a blank project even when one
       is there (9:16 unless --format=16:9); without it a missing bundle is
       made and an existing one built on.
-  screenwords setup [--whisper MODEL]... [--tts MODEL]...
+  screenwords setup [--whisper MODEL]... [--tinyasr LANGUAGE]... [--tts MODEL]...
       Fetch now what would otherwise be fetched on first use, so no render,
       alignment or narration waits for a download: the pinned Chrome (about
       200 MB), for each --whisper (tiny, base, small, medium, large-v3-turbo) that
-      Whisper model, and for each --tts (en, tr, s3, align) that voice
-      model. Everything lands in ~/.screenwords (SCREENWORDS_HOME), voice
-      models in ./tts-models when that folder is there.
+      Whisper model, for each --tinyasr (tr, en…) that language's tinyasr
+      model, and for each --tts (en, tr, s3, align) that voice model.
+      Everything lands in ~/.screenwords (SCREENWORDS_HOME), voice models in
+      ./tts-models when that folder is there.
   screenwords tools
       The tool surface as JSON: {toolsVersion, tools: {name: [arguments]},
       edits: [the tools apply_edits takes]}.
@@ -250,7 +255,7 @@ fn cmd_check_voice(args: &[String]) -> Result<ExitCode, String> {
         ranked.push(((large, !NATURAL_PACE.contains(&pace), -spread), r, heard));
     }
     let best = ranked.iter().min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)).expect("at least one take");
-    // What Whisper heard in the take that will be used, for import_audio {heard}.
+    // What was heard in the take that will be used, for import_audio {heard}.
     if let Some(out) = opt("--heard-out") {
         let words = best.2.iter().map(|(text, start, end)| {
             let mut w = Value::obj();
@@ -815,7 +820,7 @@ fn cmd_run(args: &[String]) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// `setup [--whisper MODEL]... [--tts MODEL]...`: fetches Chrome and the named models now.
+/// `setup [--whisper MODEL]... [--tinyasr LANGUAGE]... [--tts MODEL]...`: fetches Chrome and the named models now.
 fn cmd_setup(args: &[String]) -> Result<ExitCode, String> {
     let chrome = screenwords::chrome::ensure_chrome()?;
     println!("Chrome: {}", chrome.display());
@@ -827,6 +832,11 @@ fn cmd_setup(args: &[String]) -> Result<ExitCode, String> {
                 let model = args.get(i).ok_or("--whisper needs a model name")?;
                 screenwords::whisper::Whisper::load(model)?;
                 println!("Whisper {model}: {}", screenwords::whisper::model_dir(model).display());
+            }
+            "--tinyasr" => {
+                i += 1;
+                let language = args.get(i).ok_or("--tinyasr needs a language")?;
+                println!("tinyasr {language}: {}", screenwords::tinyasr::ensure(language)?.0.display());
             }
             "--tts" => {
                 i += 1;

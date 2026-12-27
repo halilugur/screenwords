@@ -47,7 +47,7 @@ pub fn model_dir(model: &str) -> PathBuf {
 /// large-v3-turbo: about 3.2 GB, its encoder's weights in a file of their own).
 fn ensure_model(model: &str) -> Result<PathBuf, String> {
     if !MODELS.contains(&model) {
-        return Err(format!("model is one of {}", MODELS.join(", ")));
+        return Err(format!("model is one of {}, {}", MODELS.join(", "), crate::tinyasr::MODEL));
     }
     let dir = model_dir(model);
     let repo = format!("https://huggingface.co/onnx-community/whisper-{model}_timestamped/resolve/main");
@@ -588,9 +588,13 @@ fn merge_marks(words: Vec<Heard>) -> Vec<Heard> {
 }
 
 /// What is said in the audio file at `audio`, word by word, heard by the
-/// Whisper `model`. The file is read as `import_audio` reads it.
+/// Whisper `model`, or by tinyasr when that is the one named. The file is
+/// read as `import_audio` reads it.
 pub fn hear(audio: &Path, language: &str, model: &str) -> Result<Vec<Heard>, String> {
     let (samples, rate) = crate::server::audio_samples(audio)?;
+    if model == crate::tinyasr::MODEL {
+        return crate::tinyasr::hear(&to_16k(&samples, rate), language);
+    }
     Whisper::load(model)?.hear(&samples, rate, language)
 }
 

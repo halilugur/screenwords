@@ -55,6 +55,7 @@ pub mod swanim;
 pub mod tasks;
 pub mod templates;
 pub mod theme;
+pub mod tinyasr;
 pub mod tts;
 pub mod ui;
 pub mod whisper;
