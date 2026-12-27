@@ -29,9 +29,11 @@ const root = '';
 const dir = join(root, 'src', 'assets', 'components');
 const outPath = join(root, 'src', 'assets', 'component-params.json');
 const toolkitPath = join(root, 'src', 'assets', 'toolkit-api.json');
+/* As the repository keeps it: a checkout with CRLF line ends reads the same. */
+const source = path => readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
 const files = readdirSync(dir).filter(f => f.endsWith('.js')).sort();
-const lib = files.map(f => readFileSync(join(dir, f), 'utf8')).join('\n');
-const player = readFileSync(join(root, 'src', 'assets', 'player.html'), 'utf8');
+const lib = files.map(f => source(join(dir, f))).join('\n');
+const player = source(join(root, 'src', 'assets', 'player.html'));
 
 /* The six ids the player presents through DOM overlays read their params in
    player.html; their keys come from that code. */
@@ -244,7 +246,7 @@ function describeFunction(fn) {
   if (at > 0) {
     /* step back over `name: `, `SWDraw.name = ` or `function name` to the
        comment, if any */
-    const before = lib.slice(Math.max(0, at - 1200), at).replace(/(?:[\w$]+\s*:\s*|[\w$.]+\s*=\s*|function\s+[\w$]+\s*)$/, '').trimEnd();
+    const before = lib.slice(Math.max(0, at - 6000), at).replace(/(?:[\w$]+\s*:\s*|[\w$.]+\s*=\s*|function\s+[\w$]+\s*)$/, '').trimEnd();
     if (before.endsWith('*/')) doc = before.slice(before.lastIndexOf('/*') + 2, -2).replace(/\s*\n\s*\*?\s*/g, ' ').trim();
   }
   return { params: head ? head[1].replace(/\s+/g, ' ').trim() : '', doc };
@@ -271,7 +273,7 @@ const outputs = [[outPath, text], [toolkitPath, apiText]];
 if (process.argv.includes('--check')) {
   for (const [path, want] of outputs) {
     let current = '';
-    try { current = readFileSync(path, 'utf8'); } catch { /* missing counts as stale */ }
+    try { current = source(path); } catch { /* missing counts as stale */ }
     if (current !== want) {
       console.error(`${path} is stale: run \`screenwords dev param-docs\``);
       process.exit(1);
