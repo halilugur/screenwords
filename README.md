@@ -22,15 +22,16 @@ draws the editor stage, the exported player and every MP4 frame — there is one
 renderer, not three.
 
 ![The screenwords editor](docs/screenshots/editor.png)
-*The web editor: project overview, live 9:16 stage, and the word-anchored multi-track timeline.*
+*The web editor: the story's scenes, the live stage, and the word-anchored multi-track timeline.*
 
 <p align="center">
-  <img src="docs/screenshots/player-title.png" width="19%" alt="Title card">
-  <img src="docs/screenshots/player-kinetic.png" width="19%" alt="Kinetic words">
-  <img src="docs/screenshots/player-substat.png" width="19%" alt="Subtitle and stat badge">
-  <img src="docs/screenshots/player-chapter.png" width="19%" alt="Chapter card">
+  <img src="docs/screenshots/map.png" width="19%" alt="A world map: Greenland carried to the equator at its true size">
+  <img src="docs/screenshots/scene3d.png" width="19%" alt="A 3D scene with a phone">
+  <img src="docs/screenshots/film-look.png" width="19%" alt="An illustrated scene under the golden film look">
+  <img src="docs/screenshots/html-scene.png" width="19%" alt="An HTML scene: a list that fills in word by word">
+  <img src="docs/screenshots/kinetic-words.png" width="19%" alt="Kinetic words">
 </p>
-<p align="center"><em>Four frames from the exported player — title, kinetic words, subtitle + stat badge, chapter card.</em></p>
+<p align="center"><em>Five frames as the renderer draws them — a map, a 3D scene, a film look, an HTML scene, kinetic words.</em></p>
 
 ## Why this exists
 
