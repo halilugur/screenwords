@@ -216,8 +216,8 @@ narration into the film's one track and ducked wherever someone speaks.
 
 A story built end-to-end through MCP looks like
 [`examples/hello`](examples/hello) — one `author_transcript` call plus one
-atomic `apply_edits` batch placed every component and chapter you see in the
-screenshots above.
+atomic `apply_edits` batch placed every component and chapter in it
+(the kinetic words above are from it).
 
 ## Architecture
 
