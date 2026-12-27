@@ -77,9 +77,8 @@ Usage:
       second), then the liveliest pitch.
       --say-as holds {written: reading} for words read otherwise on purpose.
       --model is a Whisper model (tiny, base, small, medium, large-v3-turbo)
-      or tinyasr: smaller, faster and closer to the words in Turkish, run by
-      the separate program tinyasr-hear (SCREENWORDS_TINYASR names it when
-      it is not on the PATH).
+      or tinyasr: smaller, faster and closer to the words in Turkish, in a
+      binary built with --features tinyasr.
       --heard-out writes what was heard in the take to use, as
       [{text, start, end}]: import_audio {heard: FILE} times the words from
       it, so the recording is recognized once.

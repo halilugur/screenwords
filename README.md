@@ -232,7 +232,7 @@ atomic `apply_edits` batch placed every component and chapter in it
 | `theme` / `look` | The palette and the film look: document data the renderer finishes every frame with |
 | `tts` | On-device ONNX voices (English Phonon, Turkish Ahenk Cep and Antalia-2 Mini) + alignment |
 | `whisper` / `align` | Hearing a recording (Whisper, run here: log-mel, greedy decoding, word times from cross-attention) and laying what was heard onto the written words |
-| `tinyasr` | Hearing a recording with tinyasr instead, through the separate program `tinyasr-hear` |
+| `tinyasr` | Hearing a recording with tinyasr instead, in a binary built with `--features tinyasr` |
 | `fetch` | The pinned Chrome and the speech models, fetched once by the binary |
 | `script` | `screenwords run`: a film built by a JavaScript program calling the tools |
 | `chrome` | Headless Chrome driven over its DevTools protocol: the WebSocket client, a page, the film's stage |
@@ -263,10 +263,9 @@ fails if the editor and player ever drift apart.
   small` fetches Chrome and a model ahead of time. Built with `--features cuda`,
   it runs on an NVIDIA card when `SCREENWORDS_WHISPER_GPU` is set, and on the
   processor when the card does not start.
-  `--model tinyasr` hears
-  with [tinyasr](https://github.com/dkaraush/tinyasr) instead: 35 MB, about a
-  second for a minute of speech. It is GPL-3.0, so it is a program of its own,
-  `tinyasr-hear`, found on the PATH or named in `SCREENWORDS_TINYASR`
+  `--model tinyasr` hears with [tinyasr](https://github.com/dkaraush/tinyasr)
+  instead, in a binary built with `--features tinyasr`: 35 MB, about a second
+  for a minute of speech
 - Voice models are fetched by the binary the first time a voice is asked
   for (English 70 MB, Turkish 35 MB, the 31-language set 400 MB, the English
   word aligner 95 MB), into `./tts-models` when that folder is there, else

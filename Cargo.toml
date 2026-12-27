@@ -15,11 +15,14 @@ license = "MIT"
 ort = { version = "=2.0.0-rc.10", features = ["download-binaries"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
 webpki-roots = "0.26"
+tinyasr = { version = "=0.1.0", optional = true }
 
 # Whisper on an NVIDIA card, when SCREENWORDS_WHISPER_GPU is set: off by
 # default, for it fetches the far larger CUDA build of onnxruntime.
 [features]
 cuda = ["ort/cuda"]
+# Hearing with tinyasr (--model tinyasr).
+tinyasr = ["dep:tinyasr"]
 
 [lib]
 name = "screenwords"

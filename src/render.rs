@@ -406,8 +406,7 @@ pub const COMPONENTS: &str = concat!(
     include_str!("assets/components/22-showpiece.js"),
 );
 
-/// GSAP, for the timelines HTML scenes carry (`params.timeline`): GreenSock's
-/// own licence, not MIT (https://gsap.com/standard-license).
+/// GSAP, for the timelines HTML scenes carry (`params.timeline`).
 pub const GSAP: &str = include_str!("assets/gsap/gsap.js");
 
 /// Where the library goes in a page asset.

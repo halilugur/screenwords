@@ -2,19 +2,14 @@
 //!
 //! A small recognizer (about 35 MB a language pack) that hears Turkish better
 //! than Whisper small and takes a second for a minute of speech. It is
-//! GPL-3.0, so it is not linked in: `tinyasr-hear`, a program of its own,
-//! reads the sound on its standard input and prints the words. The models are
-//! fetched once into `~/.screenwords/models/tinyasr`.
+//! in the binary when built with the `tinyasr` feature. The models are fetched
+//! once into `~/.screenwords/models/tinyasr`.
 
-use crate::json::Value;
 use crate::whisper::Heard;
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::path::PathBuf;
 
 /// The name this recognizer is asked for by, beside Whisper's models.
 pub const MODEL: &str = "tinyasr";
-const PROGRAM: &str = "tinyasr-hear";
 const REPO: &str = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models";
 /// The language packs known here, each with the languages it hears.
 const PACKS: [(&str, &[&str]); 2] = [("tr-az", &["tr", "az"]), ("en-ru-uk", &["en", "ru", "uk"])];
@@ -70,35 +65,23 @@ fn gunzip(data: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 /// The words of `samples` (mono, 16 kHz) in `language`, each with when it was said.
+#[cfg(feature = "tinyasr")]
 pub fn hear(samples: &[f32], language: &str) -> Result<Vec<Heard>, String> {
+    /// More threads than this gain little on so small a model.
+    const THREADS: usize = 2;
     let (model, vad) = ensure(language)?;
-    let program = std::env::var_os("SCREENWORDS_TINYASR").filter(|p| !p.is_empty()).unwrap_or_else(|| PROGRAM.into());
-    run(Path::new(&program), &[model.as_os_str(), vad.as_os_str(), language.as_ref()], samples)
+    let read = |file: PathBuf| std::fs::read(&file).map_err(|e| format!("cannot read {}: {e}", file.display()));
+    let mut models = ::tinyasr::Models::load(::tinyasr::Files { asr: &read(model)?, vad: &read(vad)? })?;
+    models.set_threads(THREADS);
+    let transcription = ::tinyasr::Transcription::new(&models, samples, &[language], ::tinyasr::DEFAULT_BEAM);
+    // To a hundredth of a second, as --heard-out writes them.
+    let round = |seconds: f64| (seconds * 100.0).round() / 100.0;
+    Ok(transcription.flatten().map(|w| (w.text, round(w.start.into()), round(w.end.into()))).collect())
 }
 
-fn run(program: &Path, arguments: &[&std::ffi::OsStr], samples: &[f32]) -> Result<Vec<Heard>, String> {
-    let mut child = Command::new(program).args(arguments).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| {
-        format!("{} did not start ({e}): install tinyasr-hear, or name it in SCREENWORDS_TINYASR", program.display())
-    })?;
-    let sound: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
-    // A program that stops early says why on its standard error, which is worth more than the broken pipe.
-    let sent = child.stdin.take().expect("a piped input").write_all(&sound);
-    let out = child.wait_with_output().map_err(|e| format!("{}: {e}", program.display()))?;
-    if !out.status.success() {
-        return Err(format!("{} failed: {}", program.display(), String::from_utf8_lossy(&out.stderr).trim()));
-    }
-    sent.map_err(|e| format!("{} did not take the sound: {e}", program.display()))?;
-    words(&String::from_utf8_lossy(&out.stdout))
-}
-
-fn words(printed: &str) -> Result<Vec<Heard>, String> {
-    let list = Value::parse(printed).map_err(|e| format!("tinyasr-hear printed no words: {e}"))?;
-    list.as_array()
-        .ok_or("tinyasr-hear printed no list of words")?
-        .iter()
-        .map(|w| Some((w.get("text")?.as_str()?.to_string(), w.get("start")?.as_f64()?, w.get("end")?.as_f64()?)))
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| "tinyasr-hear printed a word without its text or times".into())
+#[cfg(not(feature = "tinyasr"))]
+pub fn hear(_: &[f32], _: &str) -> Result<Vec<Heard>, String> {
+    Err("this screenwords was built without tinyasr: build it with `cargo build --release --features tinyasr`, or name a Whisper model".into())
 }
 
 #[cfg(test)]
@@ -125,17 +108,9 @@ mod tests {
         assert!(gunzip(&file(0, b"")[..12]).is_err());
     }
 
+    #[cfg(not(feature = "tinyasr"))]
     #[test]
-    fn printed_words_are_read_and_half_ones_refused() {
-        assert_eq!(words("[{\"text\": \"Çağ'dan\", \"start\": 0.5, \"end\": 1}]").unwrap(), vec![("Çağ'dan".to_string(), 0.5, 1.0)]);
-        assert!(words("[]").unwrap().is_empty());
-        assert!(words("[{\"text\": \"a\", \"start\": 0.5}]").is_err());
-        assert!(words("").is_err());
-    }
-
-    #[test]
-    fn a_missing_program_says_how_to_get_it() {
-        let error = run(Path::new("no-such-tinyasr-hear"), &[], &[0.0]).unwrap_err();
-        assert!(error.contains("SCREENWORDS_TINYASR"), "{error}");
+    fn a_build_without_it_says_how_to_get_it() {
+        assert!(hear(&[0.0], "tr").unwrap_err().contains("--features tinyasr"));
     }
 }
