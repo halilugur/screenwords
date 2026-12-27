@@ -132,6 +132,17 @@ button { font: inherit; }
   text-shadow: 0 0 24px var(--kw-active-color, var(--vid-accent-hot)), 0 4px 18px var(--shadow-vid);
   z-index: 2;
 }
+/* style 'pill' (HyperFrames caption-pill-karaoke): the spoken word sits on a pill of the active colour, the rest stay plain */
+#kinetic.pill span.now {
+  color: var(--vid-accent-ink, #0B0B0F);
+  background: var(--kw-active-color, var(--vid-accent-hot));
+  -webkit-text-stroke: 0;
+  text-shadow: none;
+  border-radius: 0.28em;
+  padding: 0 calc(8px * var(--sx));
+  box-shadow: 0 calc(3px * var(--sx)) calc(12px * var(--sx)) rgba(0, 0, 0, 0.35);
+  transform: scale(1.08) translateY(-1px);
+}
 #kinetic span.kw-highlight.now {
   color: var(--kw-emphasis-color, var(--vid-accent-hot)) !important;
   text-shadow: 0 0 28px var(--kw-emphasis-color, var(--vid-accent-hot)), 0 4px 18px var(--shadow-vid) !important;
@@ -168,6 +179,10 @@ html.js #chapter:not(.show) { opacity: 0; }
 #subbar.show { opacity: 1; }
 #subbar .sb-plate { display: inline-block; max-width: 100%; background: var(--vid-plate); border: 1px solid var(--vid-plate-border); border-radius: calc(6px * var(--sx)); padding: calc(4px * var(--sx)) calc(16px * var(--sx)); font-size: calc(var(--sb-size, 15.2px) * var(--wx)); font-weight: 600; color: var(--vid-ink-2); text-shadow: 0 2px 8px var(--shadow-vid); }
 #subbar.bar-style .sb-plate { border-radius: calc(3px * var(--sx)); text-align: left; }
+/* plain: no plate, white words with a soft shadow (as map shorts caption) */
+#subbar.plain .sb-plate { background: transparent; border: 0; color: #FFFFFF; text-shadow: 0 1px 3px rgba(0,0,0,0.85), 0 0 8px rgba(0,0,0,0.45); }
+/* bold: a channel's heavy caption, white with a dark outline that reads over any picture (params.bold, params.outline) */
+#subbar.bold .sb-plate { font-family: 'Mona Sans', Montserrat, sans-serif; font-weight: 900; letter-spacing: 0.01em; paint-order: stroke fill; -webkit-text-stroke: calc(var(--sb-size, 15px) * 0.16 * var(--wx)) var(--sb-outline, #0E1A2B); text-shadow: 0 2px 6px rgba(0,0,0,0.6); }
 
 /* Click to play overlay: TRANSPARENT - zero dark scrim covering video */
 #play-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: calc(16px * min(var(--sx), 1.2)); background: transparent; cursor: pointer; z-index: 20; transition: opacity var(--dur-short) var(--ease-out); }
@@ -413,6 +428,8 @@ const emSet = new Set(kinP.emphasis || []);
 kin.style.setProperty('--kw-active-color', activeColor);
 kin.style.setProperty('--kw-emphasis-color', emphasisColor);
 if (kinP.fontFamily) kin.style.fontFamily = fontFamily;
+/* style: 'pill' puts the spoken word on a pill of the active colour (karaoke) */
+kin.classList.toggle('pill', kinP.style === 'pill');
 /* layout is a component decision: position and size come from params */
 if (kinP.position && typeof kinP.position.y === 'number') {
   kin.style.bottom = 'auto';
@@ -825,6 +842,9 @@ function draw() {
       sb.querySelector('.sb-plate').textContent = phraseText;
     }
     sb.classList.toggle('bar-style', subC.componentId === 'subtitleBar');
+    sb.classList.toggle('plain', !!(subC.params && subC.params.plain));
+    sb.classList.toggle('bold', !!(subC.params && subC.params.bold));
+    if (subC.params && subC.params.outline) sb.style.setProperty('--sb-outline', subC.params.outline);
     sb.classList.add('show');
   } else {
     sb.classList.remove('show');

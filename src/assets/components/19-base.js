@@ -107,8 +107,19 @@ function drawSharedComponents(ctx, W, H, time, comps, opts) {
     const enterProg = Math.min(1, (time - c.start) / Math.min(0.4, dur * 0.4));
     const easeOut = enterProg * (2 - enterProg);
 
+    // 0. Maps (map_*, params.map): the world's countries (window.SW_GEO), from the film's time
+    if ((c.componentId && c.componentId.startsWith('map_')) || (p.map && typeof p.map === 'object')) {
+      ctx.save();
+      try {
+        SWDraw.map(ctx, c, p.map || {}, { W, H, time, localTime: Math.max(0, time - c.start), start: c.start, words: opts.words || [] });
+      } catch (err) {
+        if (c._failedMap !== err.message) { c._failedMap = err.message; console.warn('map threw:', c.componentId, err); }
+      }
+      ctx.restore();
+    }
+
     // 0a. 3D scenes (scene3d_*, params.scene3d): three.js, from the film's time
-    if ((c.componentId && c.componentId.startsWith('scene3d_')) || (p.scene3d && typeof p.scene3d === 'object')) {
+    else if ((c.componentId && c.componentId.startsWith('scene3d_')) || (p.scene3d && typeof p.scene3d === 'object')) {
       ctx.save();
       try {
         SWDraw.scene3d(ctx, c, p.scene3d, { W, H, time, localTime: Math.max(0, time - c.start), start: c.start, words: opts.words || [] });

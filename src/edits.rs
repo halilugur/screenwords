@@ -21,7 +21,7 @@ pub const MAX_EDITS: usize = 200;
 /// the edit engine really answers to.
 pub const EDIT_TOOLS: &[&str] = &[
     "add_audio", "add_chapter", "add_component", "add_music", "add_sound", "add_track", "author_transcript", "correct_transcript", "cut_range", "insert_clip", "move_clip", "remove_audio",
-    "remove_chapter", "remove_clip", "remove_component", "rename_speaker", "resolve_note", "set_clip_framing_keyframe", "set_project_settings", "set_scene3d", "set_scenes", "set_theme", "snap_cuts_to_beats",
+    "remove_chapter", "remove_clip", "remove_component", "rename_speaker", "resolve_note", "set_clip_framing_keyframe", "set_map", "set_project_settings", "set_scene3d", "set_scenes", "set_theme", "snap_cuts_to_beats",
     "trim_clip", "update_audio", "update_chapter", "update_clip", "update_component", "update_scene3d", "update_track",
 ];
 
@@ -443,6 +443,7 @@ fn apply_one(
                 "author_transcript" => author_transcript(root, &args)?,
                 "snap_cuts_to_beats" => snap_cuts_to_beats(root, fx, &args)?,
                 "set_scenes" => set_scenes(root, gen_id, fx, &args)?,
+                "set_map" => set_map(root, gen_id, fx, &args)?,
                 "set_scene3d" => set_scene3d(root, gen_id, fx, &args)?,
                 "update_scene3d" => update_scene3d(root, &args)?,
                 other => {
@@ -825,6 +826,18 @@ fn set_scenes(root: &mut Value, gen_id: &mut IdGen, fx: &mut SideEffects, args: 
             }
             params.set("captionColor", color.clone());
         }
+        if let Some(timeline) = scene.get("timeline") {
+            if timeline.as_str().is_none() {
+                return Err(invalid(format!("scenes[{i}].timeline"), "a function body as text: (root, gsap, ctx) => a paused GSAP timeline"));
+            }
+            params.set("timeline", timeline.clone());
+        }
+        if let Some(vars) = scene.get("vars") {
+            if vars.as_object().is_none() {
+                return Err(invalid(format!("scenes[{i}].vars"), "an object: the timeline's ctx.vars"));
+            }
+            params.set("vars", vars.clone());
+        }
         let mut component = Value::obj();
         component.set("componentId", Value::str(&format!("htmlOverlay_{}", field("name")?)));
         component.set("start", cut(scene, scene.get("lead").and_then(Value::as_f64).unwrap_or(0.0)));
@@ -900,18 +913,124 @@ fn check_scene3d(scene: &Value) -> Result<(), EditError> {
     Ok(())
 }
 
+/// A map's countries are real ones, everything on it has an id of its own and
+/// a place, and every step it animates moves something that is there.
+fn check_map(map: &Value) -> Result<(), EditError> {
+    let invalid = |path: String, message: &str| EditError::Validation { path, message: message.into() };
+    if map.as_object().is_none() {
+        return Err(invalid("map".into(), "an object: {projection, camera, imagery, countries, moves, shapes, lines, circles, figures, labels, animate, ocean, land, border, graticule}"));
+    }
+    if let Some(projection) = map.get("projection").and_then(Value::as_str) {
+        if !["mercator", "equalEarth"].contains(&projection) {
+            return Err(invalid("map.projection".into(), &format!("'{projection}': mercator | equalEarth")));
+        }
+    }
+    let geo = Value::parse(crate::render::GEO).unwrap_or_else(|_| Value::obj());
+    let known = |code: &str| geo.get("c").is_some_and(|c| c.get(code).is_some());
+    let list = |key: &str| map.get(key).and_then(Value::as_array).unwrap_or(&[]);
+    let point = |v: Option<&Value>| v.and_then(Value::as_array).is_some_and(|p| p.len() == 2);
+    let points = |v: Option<&Value>| v.and_then(Value::as_array).is_some_and(|p| p.len() >= 2);
+    let mut ids: Vec<String> = Vec::new();
+    // A country, or several lit as one region (`codes`); a move carries a
+    // copy of one. Without an id of its own either goes by its code.
+    for (key, code_key) in [("countries", "id"), ("moves", "country")] {
+        for (i, c) in list(key).iter().enumerate() {
+            let code = c.get(code_key).and_then(Value::as_str).unwrap_or("");
+            let id = c.get("id").and_then(Value::as_str).unwrap_or(code);
+            if let Some(codes) = c.get("codes").and_then(Value::as_array).filter(|_| key == "countries") {
+                let codes: Vec<&str> = codes.iter().filter_map(Value::as_str).collect();
+                if codes.is_empty() {
+                    return Err(invalid(format!("map.{key}[{i}].codes"), "a region lists at least one ISO A3 code"));
+                }
+                if let Some(code) = codes.iter().find(|code| !known(code)) {
+                    return Err(invalid(format!("map.{key}[{i}].codes"), &format!("'{code}' is not a country's ISO A3 code (TUR, GRL, COD, USA, ...)")));
+                }
+                if id.is_empty() {
+                    return Err(invalid(format!("map.{key}[{i}].id"), "a region needs an id (its name for animate)"));
+                }
+            } else if !known(code) {
+                return Err(invalid(format!("map.{key}[{i}].{code_key}"), &format!("'{code}' is not a country's ISO A3 code (TUR, GRL, COD, USA, ...)")));
+            }
+            if key == "moves" && !point(c.get("to")) {
+                return Err(invalid(format!("map.moves[{i}].to"), "required: [lon, lat], where the country's centre is carried"));
+            }
+            if id == "camera" || ids.iter().any(|x| x == id) {
+                return Err(invalid(format!("map.{key}[{i}].id"), &format!("'{id}' is taken: every country, move and label has its own id, and 'camera' is the camera's")));
+            }
+            ids.push(id.to_string());
+        }
+    }
+    if let Some(i) = list("labels").iter().position(|l| !point(l.get("at")) && !point(l.get("screen"))) {
+        return Err(invalid(format!("map.labels[{i}].at"), "required: at [lon, lat] (on the map) or screen [x, y] (0..1 of the frame)"));
+    }
+    for key in ["labels", "shapes", "lines", "circles", "figures"] {
+        for (i, x) in list(key).iter().enumerate() {
+            let missing = match key {
+                "shapes" if x.get("rings").and_then(Value::as_array).is_none_or(|r| r.is_empty()) => Some(("rings", "required: [[[lon, lat], ...]], one list of points per ring")),
+                "lines" if !points(x.get("points")) => Some(("points", "required: at least two [lon, lat] points")),
+                "circles" if !point(x.get("at")) => Some(("at", "required: [lon, lat]")),
+                "figures" if x.get("src").and_then(Value::as_str).is_none_or(|s| s.is_empty()) => Some(("src", "required: the picture, 'media/figur-x.png' (a cut-out with a transparent background)")),
+                "figures" if !point(x.get("at")) && !points(x.get("path")) => Some(("at", "required: at [lon, lat] (where it stands) or path [[lon, lat], ...] (at least two points it moves along)")),
+                _ => None,
+            };
+            if let Some((field, message)) = missing {
+                return Err(invalid(format!("map.{key}[{i}].{field}"), message));
+            }
+            if let Some(id) = x.get("id").and_then(Value::as_str) {
+                if id == "camera" || id == "land" || ids.iter().any(|x| x == id) {
+                    return Err(invalid(format!("map.{key}[{i}].id"), &format!("'{id}' is taken: every country, move, shape, line, circle, figure and label has its own id; 'camera' and 'land' are the map's")));
+                }
+                ids.push(id.to_string());
+            }
+        }
+    }
+    for (i, step) in list("animate").iter().enumerate() {
+        let target = step.get("target").and_then(Value::as_str).unwrap_or("camera");
+        if target != "camera" && target != "land" && !ids.iter().any(|x| x == target) {
+            let others: String = ids.iter().map(|id| format!(", {id}")).collect();
+            return Err(invalid(format!("map.animate[{i}].target"), &format!("nothing called '{target}' on the map (ids: camera{others})")));
+        }
+        if step.get("to").and_then(Value::as_object).is_none() {
+            return Err(invalid(format!("map.animate[{i}].to"), "required: {center, zoom, opacity, progress, value}"));
+        }
+    }
+    Ok(())
+}
+
+/// set_map {name, map, at? (word id), until? (word id), start? / end? (seconds), z?}: the map `map_<name>`,
+/// replacing one of that name. It runs from its word (or 0) to the next word given (or the film's end).
+fn set_map(root: &mut Value, gen_id: &mut IdGen, fx: &mut SideEffects, args: &Value) -> Result<(), EditError> {
+    let invalid = |path: &str, message: &str| EditError::Validation { path: path.into(), message: message.into() };
+    let name = slug_name(args)?;
+    let map = args.get("map").ok_or_else(|| invalid("map", "required: {projection, camera, countries, moves, labels, animate, ...}"))?;
+    check_map(map)?;
+    set_canvas_scene(root, gen_id, fx, args, &format!("map_{name}"), "map", map)
+}
+
 /// set_scene3d {name, scene, at? (word id), until? (word id), start? / end? (seconds), z?}: the 3D scene
 /// `scene3d_<name>`, replacing one of that name. It runs from its word (or 0) to the next word given (or the
 /// film's end), like an HTML scene.
 fn set_scene3d(root: &mut Value, gen_id: &mut IdGen, fx: &mut SideEffects, args: &Value) -> Result<(), EditError> {
     let invalid = |path: &str, message: &str| EditError::Validation { path: path.into(), message: message.into() };
-    let name = args.get("name").and_then(Value::as_str).filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).ok_or_else(|| invalid("name", "required: a slug (letters, digits, - or _)"))?;
+    let name = slug_name(args)?;
     let scene = args.get("scene").ok_or_else(|| invalid("scene", "required: {camera, lights, objects, animate, ...}"))?;
     check_scene3d(scene)?;
-    let id = format!("scene3d_{name}");
+    set_canvas_scene(root, gen_id, fx, args, &format!("scene3d_{name}"), "scene3d", scene)
+}
+
+/// A scene's name: the slug its component id ends in.
+fn slug_name(args: &Value) -> Result<&str, EditError> {
+    args.get("name").and_then(Value::as_str).filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        .ok_or_else(|| EditError::Validation { path: "name".into(), message: "required: a slug (letters, digits, - or _)".into() })
+}
+
+/// Puts `value` on the canvas as the component `id` (its data under
+/// `params.<key>`), in place of one of that id, for the time `args` gives.
+fn set_canvas_scene(root: &mut Value, gen_id: &mut IdGen, fx: &mut SideEffects, args: &Value, id: &str, key: &str, value: &Value) -> Result<(), EditError> {
+    let invalid = |path: &str, message: &str| EditError::Validation { path: path.into(), message: message.into() };
     for track in tracks_mut(root).iter_mut() {
         if let Some(components) = track.get_mut("components").and_then(Value::as_array_mut) {
-            components.retain(|c| c.get("componentId").and_then(Value::as_str) != Some(id.as_str()));
+            components.retain(|c| c.get("componentId").and_then(Value::as_str) != Some(id));
         }
     }
     let project = Project::parse(&root.to_string()).map_err(|e| invalid("project", &e.to_string()))?;
@@ -928,9 +1047,9 @@ fn set_scene3d(root: &mut Value, gen_id: &mut IdGen, fx: &mut SideEffects, args:
         v
     };
     let mut params = Value::obj();
-    params.set("scene3d", scene.clone());
+    params.set(key, value.clone());
     let mut component = Value::obj();
-    component.set("componentId", Value::str(&id));
+    component.set("componentId", Value::str(id));
     component.set("start", edge("at", "start", 0.0));
     component.set("end", edge("until", "end", crate::render::film_duration(&project)));
     component.set("params", params);
@@ -1141,7 +1260,7 @@ fn snap_cuts_to_beats(root: &mut Value, fx: &mut SideEffects, args: &Value) -> R
 /// background or a whole drawn scene.
 fn is_scene(on_scenes_track: bool, c: &Value) -> bool {
     let id = c.get("componentId").and_then(Value::as_str).unwrap_or("");
-    on_scenes_track || id.starts_with("htmlOverlay_") || id.starts_with("scene3d_") || id == "videoClip" || matches!(crate::catalog::category_of(id), Some("background" | "scene"))
+    on_scenes_track || id.starts_with("htmlOverlay_") || id.starts_with("scene3d_") || id.starts_with("map_") || id == "videoClip" || matches!(crate::catalog::category_of(id), Some("background" | "scene"))
 }
 
 /// Moves a timing spec by `delta` seconds: a word anchor's offset, or an
@@ -2803,7 +2922,7 @@ fn correct_transcript(root: &mut Value, fx: &mut SideEffects, args: &Value) -> R
     Ok(())
 }
 
-/// `author_transcript {text, replace?}` — the stand-in for the app's TTS job:
+/// `author_transcript {text, seconds?, replace?}` — the stand-in for the app's TTS job:
 /// creates the transcript from plain text with TTS-like timing (each word ≈
 /// 240 ms + 60 ms per character, a small gap, sentence breaks at `.!?`).
 /// From-zero authoring in the Rust alternative goes through this, then every
@@ -2884,6 +3003,31 @@ fn author_transcript(root: &mut Value, args: &Value) -> Result<(), EditError> {
             message: format!("{} words; at most {MAX_WORDS}", words.len()),
         });
     }
+    // An estimate from the letters: a word, the gap after it, the breath
+    // after a sentence. `seconds` (the narration's real length, when the
+    // voice's pace is known) stretches all three by one factor.
+    const WORD_GAP: f64 = 0.06;
+    const BREATH: f64 = 0.25;
+    let estimate = |w: &str| 0.24 + 0.06 * w.chars().count() as f64;
+    let ends = |w: &str, turn_end: bool| crate::tts::phrasing::ends_sentence(w) || turn_end;
+    let pace = match args.get("seconds") {
+        None | Some(Value::Null) => 1.0,
+        Some(v) => {
+            let seconds = v.as_f64().or_else(|| v.as_i64().map(|n| n as f64)).filter(|s| (1.0..=36000.0).contains(s)).ok_or_else(|| EditError::Validation {
+                path: "seconds".into(),
+                message: "seconds is the narration's length, 1 to 36000".into(),
+            })?;
+            let mut whole = 0.0;
+            for (w, _, turn_end, _, _) in &words {
+                whole += estimate(w) + WORD_GAP;
+                if ends(w, *turn_end) {
+                    whole += BREATH;
+                }
+            }
+            if whole > 0.0 { seconds / (whole - (WORD_GAP + BREATH)) } else { 1.0 }
+        }
+    };
+    let (gap_after, breath) = (WORD_GAP * pace, BREATH * pace);
     let mut t = 0.0f64;
     let mut word_values: Vec<Value> = Vec::new();
     let mut segment_word_ids: Vec<Value> = Vec::new();
@@ -2900,7 +3044,7 @@ fn author_transcript(root: &mut Value, args: &Value) -> Result<(), EditError> {
         let w = w.as_str();
         counter += 1;
         let id = format!("w{counter}");
-        let dur = 0.24 + 0.06 * w.chars().count() as f64;
+        let dur = estimate(w) * pace;
         let clean = w.trim_matches(|c: char| !c.is_alphanumeric()).to_string();
         let mut word = Value::obj();
         word.set("confidence", Value::Int(1));
@@ -2923,10 +3067,10 @@ fn author_transcript(root: &mut Value, args: &Value) -> Result<(), EditError> {
             seg_text.push(' ');
         }
         seg_text.push_str(&clean);
-        t += dur + 0.06;
-        if crate::tts::phrasing::ends_sentence(w) || *turn_end {
+        t += dur + gap_after;
+        if ends(w, *turn_end) {
             let mut seg = Value::obj();
-            seg.set("end", RationalTime::from_seconds(t - 0.06, 1000).to_json());
+            seg.set("end", RationalTime::from_seconds(t - gap_after, 1000).to_json());
             seg.set("id", Value::str(&format!("seg_{}", segments.len() + 1)));
             if let Some(sp) = seg_speaker.take() {
                 seg.set("speaker", Value::str(&sp));
@@ -2939,13 +3083,13 @@ fn author_transcript(root: &mut Value, args: &Value) -> Result<(), EditError> {
             seg.set("wordIds", Value::Array(std::mem::take(&mut segment_word_ids)));
             segments.push(seg);
             seg_text.clear();
-            seg_start = t + 0.25; // breath between sentences
+            seg_start = t + breath; // breath between sentences
             t = seg_start;
         }
     }
     if !segment_word_ids.is_empty() {
         let mut seg = Value::obj();
-        seg.set("end", RationalTime::from_seconds(t - 0.06, 1000).to_json());
+        seg.set("end", RationalTime::from_seconds(t - gap_after, 1000).to_json());
         seg.set("id", Value::str(&format!("seg_{}", segments.len() + 1)));
         if let Some(sp) = seg_speaker.take() {
             seg.set("speaker", Value::str(&sp));
@@ -3623,6 +3767,66 @@ mod tests {
         assert_eq!(b.get("timing").and_then(|t| t.get("start")).and_then(|s| s.get("wordId")).and_then(Value::as_str), Some("w6"), "still anchored to its word");
         let (iris_after, _, _) = window(&d, "transitionIris");
         assert!(((iris_after - iris_s) - (b_start - cut_before)).abs() < 1e-6, "the transition moved with its cut");
+    }
+
+    #[test]
+    fn a_map_replaces_its_namesake_and_everything_on_it_is_checked() {
+        let mut d = Document::new(crate::server::blank_project("Harita", true));
+        d.apply_edits(None, None, &[EditOp::new("author_transcript", Value::parse(r#"{"text":"Bir iki üç dört beş altı yedi sekiz"}"#).unwrap())]).unwrap();
+        fn set(d: &mut Document, map: &str) -> Result<(), String> {
+            let args = Value::parse(&format!(r#"{{"name":"m","at":"w2","map":{map}}}"#)).unwrap();
+            d.apply_edits(None, None, &[EditOp::new("set_map", args)]).map(|_| ()).map_err(|e| e.to_string())
+        }
+        set(&mut d, r#"{"countries":[{"id":"TUR"},{"id":"kuzey","codes":["DZA","EGY"]}]}"#).unwrap();
+        set(&mut d, r#"{"projection":"equalEarth","countries":[{"id":"TUR"}],"moves":[{"id":"g","country":"GRL","to":[20,5]}],
+            "labels":[{"id":"l","screen":[0.5,0.2]}],"figures":[{"id":"f","src":"media/x.png","path":[[1,2],[3,4]]}],
+            "animate":[{"target":"g","to":{"progress":1}},{"target":"land","to":{"opacity":0}},{"to":{"zoom":4}}]}"#).unwrap();
+        let maps: Vec<Value> = d.project().components().into_iter().filter(|c| c.get("componentId").and_then(Value::as_str) == Some("map_m")).map(|c| c.clone()).collect();
+        assert_eq!(maps.len(), 1, "a map of the same name is replaced");
+        for (map, said) in [
+            (r#"[]"#, "map: an object"),
+            (r#"{"projection":"globe"}"#, "map.projection: 'globe': mercator | equalEarth"),
+            (r#"{"countries":[{"id":"TR"}]}"#, "map.countries[0].id: 'TR' is not a country's ISO A3 code"),
+            (r#"{"countries":[{"codes":["TUR"]}]}"#, "map.countries[0].id: a region needs an id"),
+            (r#"{"countries":[{"id":"x","codes":[]}]}"#, "map.countries[0].codes: a region lists at least one"),
+            (r#"{"countries":[{"id":"TUR"},{"id":"TUR"}]}"#, "map.countries[1].id: 'TUR' is taken"),
+            (r#"{"moves":[{"country":"GRL"}]}"#, "map.moves[0].to: required"),
+            (r#"{"labels":[{"text":"x"}]}"#, "map.labels[0].at: required"),
+            (r#"{"shapes":[{"rings":[]}]}"#, "map.shapes[0].rings: required"),
+            (r#"{"lines":[{"points":[[1,2]]}]}"#, "map.lines[0].points: required"),
+            (r#"{"circles":[{"id":"land","at":[1,2]}]}"#, "map.circles[0].id: 'land' is taken"),
+            (r#"{"figures":[{"at":[1,2]}]}"#, "map.figures[0].src: required"),
+            (r#"{"countries":[{"id":"TUR"}],"animate":[{"target":"yok","to":{}}]}"#, "map.animate[0].target: nothing called 'yok' on the map (ids: camera, TUR)"),
+            (r#"{"animate":[{"target":"camera"}]}"#, "map.animate[0].to: required"),
+        ] {
+            let got = set(&mut d, map).unwrap_err();
+            assert!(got.contains(said), "{map}: {got}");
+        }
+    }
+
+    #[test]
+    fn a_known_length_sets_the_pace_of_the_narration() {
+        let end = |seconds: &str| {
+            let mut d = Document::new(crate::server::blank_project("Ses", true));
+            let args = Value::parse(&format!(r#"{{"text":"Bir iki üç. Dört beş altı."{seconds}}}"#)).unwrap();
+            d.apply_edits(None, None, &[EditOp::new("author_transcript", args)]).map(|_| d.project().word("w6").unwrap().end().seconds()).map_err(|e| e.to_string())
+        };
+        assert!((end(r#","seconds":10"#).unwrap() - 10.0).abs() < 0.002, "the last word ends where the narration does");
+        assert_eq!(end("").unwrap(), end(r#","seconds":null"#).unwrap());
+        assert!(end(r#","seconds":0.5"#).unwrap_err().contains("1 to 36000"));
+    }
+
+    #[test]
+    fn a_scene_carries_a_timeline_and_its_values() {
+        let set = |scene: &str| {
+            let mut d = Document::new(crate::server::blank_project("Sahne", true));
+            let args = Value::parse(&format!(r#"{{"scenes":[{{"name":"a","html":"<b>a</b>",{scene}}}]}}"#)).unwrap();
+            d.apply_edits(None, None, &[EditOp::new("set_scenes", args)]).map(|_| d.project().components()[0].get("params").cloned().unwrap()).map_err(|e| e.to_string())
+        };
+        let params = set(r#""timeline":"return gsap.timeline({paused:true})","vars":{"n":3}"#).unwrap();
+        assert!(params.get("timeline").is_some() && params.get("vars").and_then(|v| v.get("n")).is_some());
+        assert!(set(r#""timeline":3"#).unwrap_err().contains("scenes[0].timeline: a function body"));
+        assert!(set(r#""vars":3"#).unwrap_err().contains("scenes[0].vars: an object"));
     }
 
     #[test]

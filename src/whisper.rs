@@ -20,6 +20,7 @@
 //!   tokens and the audio frames.
 
 use crate::json::Value;
+use ort::execution_providers::CUDAExecutionProvider;
 use ort::session::{Session, SessionInputValue};
 use ort::value::Tensor;
 use std::path::{Path, PathBuf};
@@ -283,11 +284,28 @@ pub struct Whisper {
     past_names: Vec<String>,
 }
 
+/// Opens a model on the graphics card when `SCREENWORDS_WHISPER_GPU` is set
+/// and the card starts, on the processor otherwise (said once when it was
+/// the card that failed).
+fn on_best_device(path: &std::path::Path) -> ort::Result<Session> {
+    if std::env::var_os("SCREENWORDS_WHISPER_GPU").is_some() {
+        let cuda = CUDAExecutionProvider::default().build().error_on_failure();
+        match Session::builder().and_then(|b| b.with_execution_providers([cuda])).and_then(|b| b.commit_from_file(path)) {
+            Ok(session) => return Ok(session),
+            Err(e) => {
+                static SAID: std::sync::Once = std::sync::Once::new();
+                SAID.call_once(|| eprintln!("screenwords: Whisper runs on the processor; the graphics card did not start: {e}"));
+            }
+        }
+    }
+    Session::builder().and_then(|b| b.commit_from_file(path))
+}
+
 impl Whisper {
     /// Loads `model` (tiny, base, small, medium, large-v3-turbo), fetching it first when need be.
     pub fn load(model: &str) -> Result<Whisper, String> {
         let dir = ensure_model(model)?;
-        let session = |name: &str| Session::builder().and_then(|b| b.commit_from_file(dir.join(name))).map_err(|e| format!("{name}: {e}"));
+        let session = |name: &str| on_best_device(&dir.join(name)).map_err(|e| format!("{name}: {e}"));
         let config = Value::parse(&std::fs::read_to_string(dir.join("config.json")).map_err(|e| format!("config.json: {e}"))?).map_err(|e| format!("config.json: {e}"))?;
         let decoder = session("decoder_model_merged.onnx")?;
         let past_names: Vec<String> = decoder.inputs.iter().map(|i| i.name.clone()).filter(|n| n.starts_with("past_key_values.")).collect();

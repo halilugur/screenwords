@@ -1209,9 +1209,9 @@ const PAGE: &str = include_str!("assets/editor.html");
 fn page_html() -> &'static str {
     static PAGE_HTML: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     PAGE_HTML.get_or_init(|| {
-        PAGE.replace(crate::render::COMPONENTS_MARKER, crate::render::COMPONENTS)
+        PAGE.replace(crate::render::COMPONENTS_MARKER, &crate::render::library())
             .replace(crate::render::FONTS_MARKER, crate::render::FONTS)
-            .replace(crate::render::THREE_MARKER, &format!("<script>{}</script>", crate::render::THREE))
+            .replace(crate::render::THREE_MARKER, &format!("<script>{}</script>{}", crate::render::THREE, crate::render::geo_script()))
     })
 }
 

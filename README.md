@@ -258,7 +258,9 @@ fails if the editor and player ever drift apart.
 - Speech recognition for word timing (`align_transcript`, `check-voice`) is
   Whisper run in the binary: the model named is fetched once into
   `~/.screenwords/models` (small: about 970 MB). `screenwords setup --whisper
-  small` fetches Chrome and a model ahead of time
+  small` fetches Chrome and a model ahead of time. Built with `--features cuda`,
+  it runs on an NVIDIA card when `SCREENWORDS_WHISPER_GPU` is set, and on the
+  processor when the card does not start
 - Voice models are fetched by the binary the first time a voice is asked
   for (English 70 MB, Turkish 35 MB, the 31-language set 400 MB, the English
   word aligner 95 MB), into `./tts-models` when that folder is there, else

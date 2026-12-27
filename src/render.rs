@@ -323,9 +323,13 @@ pub fn render_html(p: &Project) -> String {
 pub fn render_html_in(p: &Project, base: Option<&Path>) -> String {
     // HTML parses script closing tags even inside a JavaScript string.
     let data = render_data_in(p, base).to_string().replace('<', "\\u003c");
-    // three.js (1.3 MB) rides only with a film that has a 3D scene in it.
-    let three = if uses_3d(p) { format!("<script>{THREE}</script>") } else { String::new() };
-    page_html().replace(THREE_MARKER, &three).replace("__DATA__", &data)
+    // three.js (1.3 MB) rides only with a film that has a 3D scene in it, the
+    // world's countries (250 KB) only with one that has a map.
+    let mut extra = if uses_3d(p) { format!("<script>{THREE}</script>") } else { String::new() };
+    if uses_map(p) {
+        extra.push_str(&geo_script());
+    }
+    page_html().replace(THREE_MARKER, &extra).replace("__DATA__", &data)
 }
 
 /// Whether the film draws a 3D scene (`scene3d_<slug>`, or `params.scene3d`).
@@ -334,6 +338,17 @@ pub fn uses_3d(p: &Project) -> bool {
         c.get("componentId").and_then(Value::as_str).is_some_and(|id| id.starts_with("scene3d_")) || c.get("params").and_then(|p| p.get("scene3d")).is_some()
     })
 }
+
+/// Whether the film draws a map (`map_<slug>`, or `params.map`).
+pub fn uses_map(p: &Project) -> bool {
+    p.tracks().iter().flat_map(|t| t.components().iter()).any(|c| {
+        c.get("componentId").and_then(Value::as_str).is_some_and(|id| id.starts_with("map_")) || c.get("params").and_then(|p| p.get("map")).is_some()
+    })
+}
+
+/// The world's countries (Natural Earth 1:50m, public domain): each by its
+/// ISO A3 code with its names, its label's place and its outline.
+pub const GEO: &str = include_str!("assets/geo/world.json");
 
 /// three.js, built for the page by `tools/vendor-three.mjs` (MIT licence in
 /// `assets/three/LICENSE`): one classic script that fills `window.THREE`.
@@ -368,6 +383,7 @@ pub const COMPONENTS: &str = concat!(
     include_str!("assets/components/02l-space.js"),
     include_str!("assets/components/02m-solid.js"),
     include_str!("assets/components/02n-scene3d.js"),
+    include_str!("assets/components/02o-map.js"),
     include_str!("assets/components/03-extras.js"),
     include_str!("assets/components/04-backdrop.js"),
     include_str!("assets/components/05-common.js"),
@@ -390,6 +406,10 @@ pub const COMPONENTS: &str = concat!(
     include_str!("assets/components/22-showpiece.js"),
 );
 
+/// GSAP, for the timelines HTML scenes carry (`params.timeline`): GreenSock's
+/// own licence, not MIT (https://gsap.com/standard-license).
+pub const GSAP: &str = include_str!("assets/gsap/gsap.js");
+
 /// Where the library goes in a page asset.
 pub const COMPONENTS_MARKER: &str = "/* @@COMPONENTS@@ */";
 /// The font faces, inlined so the UI and the exported video never load a font
@@ -397,10 +417,20 @@ pub const COMPONENTS_MARKER: &str = "/* @@COMPONENTS@@ */";
 pub const FONTS: &str = include_str!("assets/fonts.css");
 pub const FONTS_MARKER: &str = "/* @@FONTS@@ */";
 
+/// What both pages get at the components marker: GSAP, then the library.
+pub fn library() -> String {
+    format!("{GSAP}\n{COMPONENTS}")
+}
+
+/// The script that gives a page the world's countries.
+pub fn geo_script() -> String {
+    format!("<script>window.SW_GEO={};</script>", GEO.replace('<', "\\u003c"))
+}
+
 /// The player page with the shared library injected.
 pub fn page_html() -> String {
     TEMPLATE
-        .replace(COMPONENTS_MARKER, COMPONENTS)
+        .replace(COMPONENTS_MARKER, &library())
         .replace(FONTS_MARKER, FONTS)
 }
 
@@ -632,12 +662,30 @@ mod tests {
     }
 
     #[test]
+    fn the_worlds_countries_ride_only_with_a_map() {
+        let film = |id: &str| {
+            let mut d = crate::edits::Document::new(crate::server::blank_project("P", true));
+            let args = Value::parse(&format!(r#"{{"componentId":"{id}","start":{{"seconds":0}},"end":{{"seconds":1}},"params":{{}}}}"#)).unwrap();
+            d.apply_edits(None, None, &[crate::edits::EditOp::new("add_component", args)]).unwrap();
+            d.project().clone()
+        };
+        assert!(uses_map(&film("map_dunya")) && !uses_map(&film("htmlOverlay_dunya")));
+        assert!(render_html(&film("map_dunya")).contains("window.SW_GEO={"));
+        assert!(!render_html(&film("htmlOverlay_dunya")).contains("window.SW_GEO={"));
+        let geo = Value::parse(GEO).unwrap();
+        assert!(["TUR", "GRL", "COD", "USA"].iter().all(|c| geo.get("c").and_then(|g| g.get(c)).is_some()));
+    }
+
+    #[test]
     fn nothing_drawn_is_left_to_chance() {
         // A film renders the same twice: what looks random (specks, a torn
         // picture) is read off the time or a fixed seed, never Math.random —
         // the ambient specks and the glitch transition once were, and came
         // out different on every render.
-        assert!(!COMPONENTS.contains("Math.random"), "the component library draws something by chance");
+        // An HTML scene's GSAP timeline is built with a seeded one in its
+        // place, which is put back after: those three lines and no more.
+        let by_chance: Vec<&str> = COMPONENTS.lines().map(str::trim).filter(|l| l.contains("Math.random")).collect();
+        assert_eq!(by_chance, ["const chance = Math.random;", "Math.random = seeded;", "Math.random = chance;"], "the component library draws something by chance");
         for (page, name) in [(include_str!("assets/player.html"), "player"), (include_str!("assets/editor.html"), "editor")] {
             assert!(page.contains(" = swAmbientSpecks();"), "the {name} makes specks of its own");
         }

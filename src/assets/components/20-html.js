@@ -22,7 +22,9 @@
    The browser's default styles are removed first: a heading, a <b>, a list
    or a button looks like plain text until the scene's CSS says otherwise.
    Scripts in the markup do not run and CSS transitions are switched off:
-   both would make a frame depend on what was shown before it. */
+   both would make a frame depend on what was shown before it. Motion that
+   CSS cannot carry comes as `params.timeline`: a GSAP timeline built once and
+   seeked to the film's time on every frame (swHtmlTimeline, below). */
 
 const SW_HTML_PREFIX = 'htmlOverlay_';
 /* Every scene starts from the same sheet: the browser's own styles removed
@@ -130,7 +132,8 @@ function swHtmlOverlays(canvas, comps, time, env) {
       host.attachShadow({ mode: 'open' });
       layer.appendChild(host);
     }
-    const source = String(p.css || '') + '\u0000' + String(p.html || '');
+    const source = String(p.css || '') + '\u0000' + String(p.html || '') + '\u0000' + String(p.timeline || '') + '\u0000' + JSON.stringify(p.vars || {});
+    const local = time - c.start, dur = Math.max(0.01, c.end - c.start);
     if (host._swSource !== source) {
       host._swSource = source;
       host._swVersion = (host._swVersion || 0) + 1;
@@ -140,8 +143,8 @@ function swHtmlOverlays(canvas, comps, time, env) {
       const body = document.createElement('template');
       body.innerHTML = String(p.html || '');
       host.shadowRoot.replaceChildren(style, body.content);
+      host._swTl = swHtmlTimeline(host, p, { duration: dur, start: c.start, startOf, W, H });
     }
-    const local = time - c.start, dur = Math.max(0.01, c.end - c.start);
     const s = host.style;
     s.display = 'block';
     s.width = W + 'px';
@@ -179,7 +182,51 @@ function swHtmlOverlays(canvas, comps, time, env) {
       const at = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null;
       look.push(at ? at.currentIteration + ':' + (at.progress == null ? 'x' : at.progress.toFixed(5)) : a.currentTime);
     }
+    /* a GSAP timeline is where the film is, too: seeked, never played */
+    if (host._swTl) {
+      host._swTl.seek(Math.max(0, local), false);
+      look.push('gsap' + local.toFixed(4));
+    }
     looks.push(look.join(','));
   }
   swHtmlFrame = looks.join('|');
+}
+
+/* A scene's GSAP timeline (params.timeline): a function body run once when the scene is built, as
+   (root, gsap, ctx) => timeline, where root is the scene's shadow root and ctx is
+   { duration (seconds the scene is on show), at(wordId) (seconds into the scene when that word is
+   spoken, 0 before the scene), vars (params.vars), width, height }. It returns a paused timeline;
+   every frame then seeks it to the film's time, so a frame is the same however it is reached (the
+   way HyperFrames seeks its compositions; its registry blocks port over with their timeline code).
+   Tweens outside the returned timeline would run on GSAP's own clock: the ticker is put to sleep. */
+function swHtmlTimeline(host, p, ctx) {
+  if (!p.timeline || typeof gsap === 'undefined') return null;
+  const at = id => { const s = ctx.startOf(id); return s == null ? 0 : Math.max(0, s - ctx.start); };
+  /* Anything random in the timeline (gsap.utils.random, "random(…)" values, a block's own jitter) is drawn while it
+     is built, from a generator seeded by the scene's id: the same film renders the same twice. */
+  let seed = 2166136261;
+  for (const ch of String(host.dataset.htmlOverlay || '')) seed = Math.imul(seed ^ ch.charCodeAt(0), 16777619) >>> 0;
+  const seeded = () => {
+    seed = (seed + 0x6D2B79F5) >>> 0;
+    let x = seed;
+    x = Math.imul(x ^ (x >>> 15), x | 1);
+    x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
+  const chance = Math.random;
+  let tl = null;
+  Math.random = seeded;
+  try {
+    tl = new Function('root', 'gsap', 'ctx', String(p.timeline))(host.shadowRoot, gsap,
+      { duration: ctx.duration, at, vars: p.vars || {}, width: ctx.W, height: ctx.H });
+  } catch (e) {
+    host._swTlError = String(e && e.message || e);
+    if (typeof console !== 'undefined') console.error('htmlOverlay timeline:', host._swTlError);
+  } finally {
+    Math.random = chance;
+  }
+  if (gsap.ticker && gsap.ticker.sleep) gsap.ticker.sleep();
+  if (!tl || typeof tl.seek !== 'function') return null;
+  tl.pause();
+  return tl;
 }
