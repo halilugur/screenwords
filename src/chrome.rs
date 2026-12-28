@@ -201,6 +201,37 @@ pub(crate) fn lower_priority(child: &Child) {
     let _ = child;
 }
 
+/// Has the system end the child when the thread that starts it is gone, however
+/// that came about: a killed process runs no handler, and its Chrome would go
+/// on drawing. Only a child used no longer than its thread lives may ask for it.
+pub(crate) fn end_with_us(command: &mut Command) {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        extern "C" {
+            fn prctl(option: i32, ...) -> i32;
+        }
+        const PR_SET_PDEATHSIG: i32 = 1;
+        const SIGKILL: std::ffi::c_ulong = 9;
+        let us = std::process::id();
+        // SAFETY: between fork and exec only two plain system calls are made.
+        unsafe {
+            command.pre_exec(move || {
+                if prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                // gone already, before the wish was heard
+                if std::os::unix::process::parent_id() != us {
+                    return Err(std::io::ErrorKind::BrokenPipe.into());
+                }
+                Ok(())
+            });
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = command;
+}
+
 /// The children to take down with this process: a Chrome or an encoder left
 /// running after Ctrl-C would hold the machine for nothing.
 static CHILDREN: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
@@ -381,7 +412,9 @@ impl Chrome {
         let profile = temp_dir("sw-chrome-")?;
         let blank = profile.join("blank.html");
         std::fs::write(&blank, "<!doctype html><title>screenwords</title>").map_err(|e| format!("cannot write {}: {e}", blank.display()))?;
-        let mut child = Command::new(&path)
+        let mut command = Command::new(&path);
+        end_with_us(&mut command);
+        let mut child = command
             .args([
                 "--headless=new",
                 "--remote-debugging-port=0",
@@ -685,6 +718,23 @@ mod tests {
     fn a_local_path_becomes_a_file_url() {
         let url = file_url(Path::new("/tmp/does not exist/ö.html"));
         assert!(url.starts_with("file:///") && url.ends_with("/does%20not%20exist/%C3%B6.html"), "{url}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_child_ends_with_the_thread_that_started_it() {
+        use std::os::unix::process::ExitStatusExt;
+        let start = || {
+            let mut command = Command::new("sleep");
+            end_with_us(&mut command);
+            command.arg("30").spawn().unwrap()
+        };
+        let mut kept = start();
+        let mut left = std::thread::spawn(start).join().unwrap();
+        assert_eq!(left.wait().unwrap().signal(), Some(9));
+        assert!(kept.try_wait().unwrap().is_none(), "its own thread still lives");
+        kept.kill().unwrap();
+        kept.wait().unwrap();
     }
 
     #[test]
